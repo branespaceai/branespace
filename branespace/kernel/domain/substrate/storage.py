@@ -25,6 +25,10 @@ class CoreStorageUnavailable(RuntimeError):
     """Storage selection requires explicit recovery; never choose a fallback."""
 
 
+class BackupCapacityExceeded(CoreStorageUnavailable):
+    """Capture could not fit the complete inventory in the supported backup profile."""
+
+
 @dataclass(frozen=True, slots=True)
 class CoreStoreIdentity:
     store_id: str
@@ -420,8 +424,11 @@ class CoreStorageFingerprint:
             _digest(value)
         _uuid(self.event_id)
         _integer(self.event_sequence)
-        if type(self.table_counts) is not tuple or not 1 <= len(self.table_counts) <= 256:
+        # Retained plugin tables count alongside the fixed Core schema, even after uninstall.
+        if type(self.table_counts) is not tuple or not self.table_counts:
             raise CoreStorageUnavailable("Native snapshot table roster is invalid.")
+        if len(self.table_counts) > MAX_BACKUP_TABLES:
+            raise BackupCapacityExceeded("Native snapshot exceeds the backup table limit.")
         names = []
         for pair in self.table_counts:
             if type(pair) is not tuple or len(pair) != 2:
@@ -447,6 +454,10 @@ class CoreStorageFingerprint:
         return storage_payload_digest(self.to_payload())
 
 
+# One capture budget for all native adapters and the physical object index.
+# Unresolved work and deletion exclusions have a separate recovery budget.
+MAX_BACKUP_TABLES = 512
+MAX_OBJECT_REFERENCES = 100_000
 MAX_RETAINED_RECORDS = 10000
 MAX_RETAINED_BYTES = 8 * 1024 * 1024
 RETAINED_TERMINAL_STATES = {

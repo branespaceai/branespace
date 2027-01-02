@@ -227,7 +227,11 @@ class MySQLNativeRecoveryTests(MySQLRestoreFixture):
     def test_replacement_publishes_new_history_and_never_replays_newer_work(self):
         from branespace.data_layer.mysql.runtime.restoration import MySQLManagedStorageRestoration
 
-        require_replacement_history(self, MySQLManagedStorageRestoration)
+        require_replacement_history(
+            self,
+            MySQLManagedStorageRestoration,
+            first_effect="branespace.data_layer.mysql.runtime.namespace.grant_runtime_access",
+        )
 
     def test_unknown_native_replacement_cannot_retry_or_reopen(self):
         self._unknown_replacement(after_native=False)

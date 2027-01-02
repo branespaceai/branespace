@@ -38,6 +38,9 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleValidationError,
     PluginManifest,
 )
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangesUnavailable,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.extensions.plugin_settings.service import (
     PluginSettingsService,
@@ -608,6 +611,39 @@ def _catalog(*, version="1.0.0"):
 
 class PreparationFrontierContract:
     """Current selected configuration ignores only proven irrelevant event suffixes."""
+
+    def test_only_exact_managed_activation_evidence_is_exempt_from_runtime_fences(self):
+        reader = self.reader()
+        plugin = "local.skills.s" + "1" * 32
+        digest = "sha256:" + "1" * 64
+        cursor = reader.read().cursor
+        for _ in range(3):
+            self.activation(plugin=plugin, managed_skill_manifest_digest=digest)
+        suffix = reader.read(cursor=cursor, runtime_only=True, max_events=1)
+        self.assertFalse(suffix.invalidate_all)
+        self.assertEqual(suffix.changed_keys, frozenset())
+        self.assertEqual(reader.read(cursor=cursor).changed_keys, {("plugin", plugin)})
+        with self.provider.session() as storage, storage.transaction() as scope:
+            storage.preparation_changes.require_runtime_current(cursor, scope=scope)
+
+        for evidence in (
+            {},
+            {"managed_skill_manifest_digest": "sha256:" + "b" * 64},
+            {"managed_skill_manifest_digest": digest + " "},
+            {"managed_skill_manifest_digest": [digest]},
+        ):
+            cursor = reader.read().cursor
+            self.activation(plugin=plugin, **evidence)
+            self.activation(plugin=plugin, managed_skill_manifest_digest=digest)
+            for runtime_only in (True, False):
+                changed = reader.read(cursor=cursor, runtime_only=runtime_only)
+                self.assertIn(("plugin_runtime", plugin), changed.changed_keys)
+            with (
+                self.provider.session() as storage,
+                storage.transaction() as scope,
+                self.assertRaises(ProfilePreparationChangesUnavailable),
+            ):
+                storage.preparation_changes.require_runtime_current(cursor, scope=scope)
 
     def test_ordinary_activity_advances_the_frontier_without_reopening_configuration(self):
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (

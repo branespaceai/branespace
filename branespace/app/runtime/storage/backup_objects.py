@@ -13,9 +13,13 @@ from zipfile import ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.storage.files import _publish_bytes, _read_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import (
+    MAX_OBJECT_REFERENCES,
+    MAX_RETAINED_RECORDS,
+    BackupCapacityExceeded,
+    CoreStorageUnavailable,
+)
 
-MAX_REFERENCES = 10_000
 PAGE_SIZE = 100
 
 
@@ -53,8 +57,10 @@ def _uuid(value):
 
 
 def _roster(values):
-    if type(values) not in {tuple, list} or len(values) > MAX_REFERENCES:
-        raise CoreStorageUnavailable("Backup exceeds its supported object-reference limit.")
+    if type(values) not in {tuple, list}:
+        raise CoreStorageUnavailable("Backup object roster is invalid.")
+    if len(values) > MAX_OBJECT_REFERENCES:
+        raise BackupCapacityExceeded("Backup exceeds its supported object-reference limit.")
     result = []
     for item in values:
         if type(item) not in {tuple, list} or len(item) != 2:
@@ -82,19 +88,17 @@ class ObjectArchiveManifest:
             type(self.schema) is not int
             or self.schema != 2
             or type(self.page_digests) is not tuple
-            or len(self.page_digests) > 100
             or type(self.excluded_resources) is not tuple
-            or len(self.excluded_resources) > MAX_REFERENCES
+            or len(self.excluded_resources) > MAX_RETAINED_RECORDS
         ):
             raise CoreStorageUnavailable("Backup object manifest is invalid.")
         if type(self.total_bytes) is not int or self.total_bytes < 0:
             raise CoreStorageUnavailable("Backup object manifest byte count is invalid.")
-        for field, maximum in (
-            (self.reference_count, MAX_REFERENCES),
-            (self.object_count, MAX_REFERENCES),
-        ):
-            if type(field) is not int or not 0 <= field <= maximum:
+        for field in (self.reference_count, self.object_count):
+            if type(field) is not int or not 0 <= field <= MAX_OBJECT_REFERENCES:
                 raise CoreStorageUnavailable("Backup object manifest exceeds its supported limit.")
+        if self.object_count > self.reference_count:
+            raise CoreStorageUnavailable("Backup object count exceeds its references.")
         if len(self.page_digests) != (self.reference_count + PAGE_SIZE - 1) // PAGE_SIZE:
             raise CoreStorageUnavailable("Backup object manifest is incomplete.")
         for digest in self.page_digests:
@@ -122,6 +126,7 @@ class ObjectArchiveManifest:
 
 
 def _objects(roster, exclusions):
+    exclusions = frozenset(exclusions)
     return tuple(sorted({digest for resource, digest in roster if resource not in exclusions}))
 
 

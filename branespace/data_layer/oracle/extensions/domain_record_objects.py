@@ -44,19 +44,19 @@ def _require_database_document(snapshot, content_store, version_id, object_id):
     verify_backup_database_document(content_store, reference, version_id, object_id)
 
 
+def _record_events(connection, after, size):
+    return native_rows(
+        connection,
+        "SELECT * FROM events WHERE source='kernel.domain_records' AND sequence > :1 "
+        "ORDER BY sequence FETCH FIRST :2 ROWS ONLY",
+        (after, size),
+    )
+
+
 def capture_record_object_relations(
     snapshot, *, branes, events, relations, ownership, content_store, limit
 ):
     snapshot.require_active()
-    connection = snapshot._connection
-    rows = native_rows(
-        connection,
-        (
-            "SELECT * FROM events WHERE source='kernel.domain_records' ORDER BY sequence "
-            "FETCH FIRST :1 ROWS ONLY"
-        ),
-        (2 * limit + 1,),
-    )
 
     def fetch_owner_row(connection, record_id):
         return native_row(
@@ -76,7 +76,7 @@ def capture_record_object_relations(
 
     return collect_verified_record_object_relations(
         snapshot,
-        rows,
+        _record_events,
         parse_event=_event,
         parse_metadata=_metadata,
         fetch_brane=_brane,

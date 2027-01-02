@@ -28,7 +28,10 @@ class OracleSetupPrivilegeTests(unittest.TestCase):
             local_tcp=True,
         )
         self.runtime = replace(self.operator, user="BRANE_RUNTIME")
-        self.connections = {self.operator.user: object(), self.runtime.user: object()}
+        self.connections = {
+            target.user: SimpleNamespace(version="23.26.3.0.0")
+            for target in (self.operator, self.runtime)
+        }
         self.system = {
             self.operator.user: {
                 "CREATE SESSION",
@@ -226,13 +229,16 @@ class OracleSetupPrivilegeTests(unittest.TestCase):
                 else:
                     self.assertEqual(self.probe(inspect_native_index=True).state, "unavailable")
 
-    def test_unreported_native_capability_is_not_ready_and_default_probe_does_not_read_it(self):
+    def test_unsupported_major_precedes_native_capability_and_default_probe_does_not_read_it(self):
         from branespace.data_layer.oracle.models import native_vector_indexes
 
         self.connections[self.operator.user] = SimpleNamespace(version="19.0.0.0.0")
         with patch.object(native_vector_indexes, "rows") as read:
-            self.assertIsNone(self.probe(inspect_native_index=True))
+            self.assert_code("oracle_version_unsupported")
             self.connections[self.operator.user].version = "23.26.3.0.0"
+            self.connections[self.runtime.user].version = "21.0.0.0.0"
+            self.assert_code("oracle_version_unsupported")
+            self.connections[self.runtime.user].version = "23.26.3.0.0"
             self.assertIsNone(self.probe())
             read.assert_not_called()
 

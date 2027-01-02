@@ -17,6 +17,7 @@ from branespace.data_layer.common.runtime.history import (
 )
 from branespace.data_layer.common.transactions.admission import require_physical_schema
 from branespace.data_layer.common.transactions.phase import observed_current_history
+from branespace.data_layer.common.transactions.query_parts.skill_events import runtime_event_guard
 from branespace.data_layer.common.transactions.schema_current import (
     COLUMNS as SCHEMA_COLUMNS,
 )
@@ -427,7 +428,8 @@ def _admission_rows_query():
             (SELECT COUNT(*) FROM (SELECT 1 FROM core_storage_history_receipts
                 WHERE kind='anchor' LIMIT 2)) AS anchor_receipt_count,
             EXISTS(SELECT 1 FROM events WHERE sequence > :cursor_sequence
-                AND (event_type IN ({quoted_types}) OR source='{sources[0]}') LIMIT 1)
+                AND (event_type IN ({quoted_types}) OR source='{sources[0]}')
+                {runtime_event_guard("sqlite")} LIMIT 1)
                 AS runtime_changed
         FROM roots CROSS JOIN core_bootstrap_receipt h
         LEFT JOIN core_schema_current sc ON roots.role='header' AND sc.singleton=1

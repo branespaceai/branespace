@@ -28,12 +28,14 @@ def register_managed_storage_parsers(actions, *, add_home_argument):
 
 
 def run_managed_storage_command(args):
+    from branespace.app.cli.main.storage import setup_failure_message
     from branespace.app.runtime.storage.destination_input import load_destination_bytes
     from branespace.app.runtime.storage.managed import initialize_managed_core
     from branespace.app.runtime.storage.managed_maintenance import maintain_managed_core
     from branespace.app.runtime.storage.selection import close_selected_storage
     from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
     from branespace.bootstrap.home.paths import resolve_home
+    from branespace.kernel.ports.infrastructure.core_storage import StorageSetupProbeFailure
 
     try:
         vault, home = default_secret_vault_registry(), resolve_home(args.home)
@@ -72,6 +74,9 @@ def run_managed_storage_command(args):
             )
             return 1
         return 0
+    except StorageSetupProbeFailure as error:
+        print(setup_failure_message(error), file=sys.stderr)
+        return 1
     except Exception:
         print(
             "Managed storage setup is unsettled; inspect the exact binding and target artifact before resuming.",

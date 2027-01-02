@@ -2,6 +2,7 @@
 
 import json
 
+from branespace.data_layer.common.domain_record_fields.backup_objects import record_event_rows
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row as _event
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.domain_records import (
@@ -152,6 +153,14 @@ def _require_database_document(snapshot, content_store, version_id, object_id):
         raise CoreStorageUnavailable("Backup record database content is invalid.") from None
 
 
+def _record_events(connection, after, size):
+    return connection.execute(
+        "SELECT * FROM events WHERE source='kernel.domain_records' AND sequence > ? "
+        "ORDER BY sequence LIMIT ?",
+        (after, size),
+    ).fetchall()
+
+
 def capture_record_object_relations(
     snapshot, *, branes, events, relations, ownership, content_store, limit
 ):
@@ -163,16 +172,8 @@ def capture_record_object_relations(
     """
     snapshot.require_active()
     connection = snapshot._connection
-    # Each retained version has a create/replace fact; at most one tombstone can
-    # repeat the final version. Bound work by the existing object-reference budget.
-    rows = connection.execute(
-        "SELECT * FROM events WHERE source='kernel.domain_records' ORDER BY sequence LIMIT ?",
-        (2 * limit + 1,),
-    ).fetchall()
-    if len(rows) > 2 * limit:
-        raise CoreStorageUnavailable("Backup exceeds its record provenance limit.")
     result, versions, revisions, owners = {}, {}, {}, set()
-    for raw in rows:
+    for raw in record_event_rows(snapshot, _record_events, limit):
         snapshot.require_active()
         event = _event(raw)
         metadata = _metadata(event)

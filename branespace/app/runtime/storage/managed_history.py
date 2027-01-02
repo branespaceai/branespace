@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from branespace.bootstrap.storage.history import CoreHistoryBinding, admitted_history
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision, CoreStorageUnavailable
 from branespace.kernel.ports.substrate.namespace import ManagedStorageMaintenance
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +71,35 @@ class HistoryBoundStorage:
             ) as owner,
         ):
             yield owner
+
+    @contextmanager
+    def projection_operation_session(self, request, *, readonly=False, expected_history=None):
+        if expected_history is not None and expected_history != self.binding.admission:
+            raise CoreStorageUnavailable("Projection operation differs from admitted history.")
+        committed = False
+        uncertain = None
+        try:
+            with admitted_history(self.binding):
+                try:
+                    with self.native.projection_operation_session(
+                        request, readonly=readonly, expected_history=self.binding.admission
+                    ) as acquired:
+                        yield acquired
+                except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError) as error:
+                    # An outer close failure must not mask native commit or rollback evidence.
+                    uncertain = error
+                    raise
+                committed = not readonly
+        except BaseException as error:
+            if isinstance(uncertain, TransactionOutcomeUnknownError):
+                if error is uncertain:
+                    raise
+                raise uncertain from uncertain.__cause__
+            if committed or uncertain is not None:
+                raise TransactionOutcomeUnknownError(
+                    "Projection operation cleanup is unconfirmed."
+                ) from (uncertain if uncertain is not None else error)
+            raise
 
     @contextmanager
     def projection_query_session(

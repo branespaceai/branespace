@@ -24,6 +24,7 @@ from branespace.data_layer.common.transactions.admission import (
     validate_current_admission,
 )
 from branespace.data_layer.common.transactions.phase import observed_current_history
+from branespace.data_layer.common.transactions.query_parts.skill_events import runtime_event_guard
 from branespace.data_layer.common.transactions.schema_current import (
     compiled_manifest,
     installed_schema,
@@ -119,7 +120,8 @@ _CURRENT_ADMISSION_SQL = (
     "CASE WHEN %(storage_cursor_sequence)s=(SELECT sequence FROM storage_head) THEN FALSE "
     "ELSE EXISTS(SELECT 1 FROM events WHERE sequence>%(storage_cursor_sequence)s "
     "AND sequence<=(SELECT sequence FROM storage_head) "
-    "AND (event_type=ANY(%(storage_runtime_types)s) OR source=ANY(%(storage_runtime_sources)s))) "
+    "AND (event_type=ANY(%(storage_runtime_types)s) OR source=ANY(%(storage_runtime_sources)s)) "
+    f"{runtime_event_guard('postgresql')}) "
     "END AS runtime_changed, "
     "(SELECT to_jsonb(sc) FROM core_schema_current sc WHERE singleton=1) AS schema_current, "
     "(SELECT jsonb_build_object('version',m.version,'name',m.name,'checksum',m.checksum,"

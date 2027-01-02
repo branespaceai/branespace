@@ -18,7 +18,9 @@ from branespace.data_layer.common.runtime.objects import (
     _checked_message,
     _content_reference,
     _conversation_owner,
+    _iter_content_relations,
     _message_conversation,
+    _object_relation_ids,
     _require_artifact_owner,
     _require_input_content,
     _require_message_content,
@@ -53,12 +55,10 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PERSONAL_INPUT_CONTENT_SCHEMA_ID,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import MAX_OBJECT_REFERENCES, CoreStorageUnavailable
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
 )
-
-MAX_OBJECT_REFERENCES = 10000
 
 
 def _input_schema(connection, transactions, record, event, owner):
@@ -228,6 +228,9 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
     content_store = SQLServerStructuredContentStore(
         connection, transactions, require_readable=snapshot.require_active
     )
+    relation_ids = _object_relation_ids(
+        snapshot, dialect="sqlserver", limit=MAX_OBJECT_REFERENCES, native_rows=native_rows
+    )
     record_objects = capture_record_object_relations(
         snapshot,
         branes=branes,
@@ -284,38 +287,19 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
             limit=MAX_OBJECT_REFERENCES,
         )
     )
-    rows = native_rows(
-        connection,
-        (
-            "SELECT DISTINCT relation_id FROM relation_participants WHERE "
-            "target_type='object' ORDER BY relation_id OFFSET 0 ROWS FETCH NEXT %(1)s ROWS "
-            "ONLY"
-        ),
-        (MAX_OBJECT_REFERENCES + 1,),
-    )
-    if len(rows) > MAX_OBJECT_REFERENCES:
-        raise CoreStorageUnavailable("Backup exceeds its qualified object-reference limit.")
-    roster, owners, messages, input_receipts = (set(), {}, set(), set())
+    owners, messages, input_receipts = {}, set(), set()
     admitted_content, input_schemas = set(), {}
-    seen_record_relations, seen_artifact_relations, seen_schedule_relations = set(), set(), set()
-    for row in rows:
-        snapshot.require_active()
-        if row["relation_id"] in retained_content:
-            retained_content.remove(row["relation_id"])
-            continue
-        if row["relation_id"] in artifact_objects:
-            seen_artifact_relations.add(row["relation_id"])
-            roster.add(artifact_objects[row["relation_id"]])
-            continue
-        if row["relation_id"] in schedule_objects:
-            seen_schedule_relations.add(row["relation_id"])
-            continue
-        if row["relation_id"] in record_objects:
-            seen_record_relations.add(row["relation_id"])
-            # Exact structured bytes are already part of the database archive.
-            # Their verified relation must not make the physical-file copier run.
-            continue
-        relation = relations.get_relation(row["relation_id"])
+    for relation in _iter_content_relations(
+        snapshot,
+        relation_ids,
+        branes=branes,
+        events=events,
+        relations=relations,
+        retained_content=retained_content,
+        artifact_objects=artifact_objects,
+        schedule_objects=schedule_objects,
+        record_objects=record_objects,
+    ):
         parent, content, object_id = _content_reference(relation)
         event = events.get_event(relation.source_event_id)
         if relation.relation_type == _MESSAGE_CONTENT:
@@ -378,14 +362,6 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         else:
             _require_input_content(content_store, record, schema, object_id)
         admitted_content.add((conversation_id, object_id))
-    if retained_content:
-        raise CoreStorageUnavailable("Backup retained content graph is incomplete.")
-    if seen_artifact_relations != set(artifact_objects):
-        raise CoreStorageUnavailable("Backup artifact content relation is unavailable.")
-    if seen_schedule_relations != schedule_objects:
-        raise CoreStorageUnavailable("Backup schedule content relation is unavailable.")
-    if seen_record_relations != set(record_objects):
-        raise CoreStorageUnavailable("Backup record content relation is unavailable.")
     live_messages = native_rows(
         connection,
         "SELECT id FROM branes WHERE brane_type='core.message' ORDER BY id OFFSET 0 ROWS FETCH NEXT %(1)s ROWS ONLY",
@@ -416,4 +392,4 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
             "Backup content projection lacks its canonical object relation."
         )
     snapshot.require_active()
-    return tuple(sorted(roster))
+    return tuple(sorted(set(artifact_objects.values())))

@@ -69,7 +69,9 @@ def publish_native_record(provider, request, declaration, document):
 
 
 @unittest.skipUnless(SQLSERVER_AVAILABLE, "requires disposable SQL Server and native media")
-class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
+class SQLServerNativeToolRecoveryTests(
+    core_tests.SQLServerReplacementContract, core_tests.SQLServerNativeRecoveryTests
+):
     def setUp(self):
         from tests.support.substrate.sqlserver import provision_recovery_workspace
 
@@ -247,6 +249,10 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
                 )
 
     def test_completed_restore_with_lost_ack_is_inspected_without_replay(self):
+        from dataclasses import replace
+
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.statements import row
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
         from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 
@@ -257,6 +263,13 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
             lease.snapshot() as snapshot,
         ):
             artifact = archive.export_core(snapshot, path)
+        transition = replace(
+            self.transition(history, departed),
+            backup_digest=artifact.archive_digest,
+            fingerprint_digest=artifact.fingerprint.digest,
+            backup_event_id=artifact.fingerprint.event_id,
+            backup_event_sequence=artifact.fingerprint.event_sequence,
+        )
         native_restore = archive._restore
         replacements = []
 
@@ -282,15 +295,32 @@ class SQLServerNativeToolRecoveryTests(core_tests.SQLServerNativeRecoveryTests):
                 prepared.replace()
         with self.assertRaises((NamespaceAdmissionError, ConversationStorageError)):
             namespace.start_service()
-        with (
-            patch.object(archive, "_restore", side_effect=AssertionError("native replay")),
-            namespace.restoration(
-                expected_history=history, departed=departed, recovery=True
-            ) as recovered,
-        ):
+
+        def access_mode():
+            with open_connection(self.operator) as connection:
+                sql = "SELECT user_access_desc FROM sys.databases WHERE database_id=DB_ID()"
+                return row(connection, sql)["user_access_desc"]
+
+        replay = self.enterContext(
+            patch.object(archive, "_restore", side_effect=AssertionError("native replay"))
+        )
+        with namespace.restoration(
+            expected_history=history, departed=departed, recovery=True
+        ) as recovered:
             self.assertEqual(
                 recovered.confirm_replacement(artifact.fingerprint), artifact.fingerprint
             )
+            with recovered.transaction() as (_session, scope):
+                current = recovered.publish_history(transition, scope=scope)
+        # SQL Server keeps the target restricted until the exact generation is finalized.
+        self.assertEqual(access_mode(), "RESTRICTED_USER")
+        stamp = namespace.finish_restoration(transition, current)
+        self.assertEqual(access_mode(), "MULTI_USER")
+        self.assertEqual(stamp.generation, departed.generation + 1)
+        self.assertEqual(self.bound_namespace(current).inspect(), (stamp, "ready"))
+        with self.provider(current).session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.history.current(), current)
+        replay.assert_not_called()
 
     def test_unconfirmed_native_restore_keeps_runtime_closed_and_cannot_retry(self):
         from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError

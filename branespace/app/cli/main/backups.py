@@ -11,6 +11,22 @@ from pathlib import Path
 from branespace.app.runtime.custody import personal_backup
 from branespace.app.services.backups import personal_restore
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.substrate.storage import (
+    MAX_BACKUP_TABLES,
+    MAX_OBJECT_REFERENCES,
+    BackupCapacityExceeded,
+)
+
+_POSTGRESQL_TOOLS = (
+    "For PostgreSQL 17, use --native-tool-directory with pg_dump and pg_restore 17.11. "
+    "Both version lines must be exact, without packaging suffixes."
+)
+
+_CAPACITY_MESSAGE = (
+    "This workspace exceeds the backup capacity of this version. "
+    f"It supports up to {MAX_OBJECT_REFERENCES:,} object links and {MAX_BACKUP_TABLES} tables "
+    "within the backup index size limit. Keep the workspace and your last verified backup."
+)
 
 CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
@@ -36,7 +52,10 @@ def register_backup_parsers(
     create.add_argument(
         "--admission-directory",
         type=Path,
-        help="Independent recovery directory; installed services use their private registration.",
+        help=(
+            "First backup without a registered service requires a private recovery directory "
+            "outside the home and snapshot. Keep it for recovery."
+        ),
     )
     _tools(create)
     create.set_defaults(func=run_backup_create)
@@ -84,7 +103,7 @@ def _tools(command):
     command.add_argument(
         "--native-tool-directory",
         type=Path,
-        help="Native utility directory, when required by the selected storage adapter.",
+        help="Directory containing the required native utilities. " + _POSTGRESQL_TOOLS,
     )
 
 
@@ -140,13 +159,17 @@ def run_backup_create(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
+    except BackupCapacityExceeded:
+        print(_CAPACITY_MESSAGE, file=sys.stderr)
+        return 1
     except Exception:
         # Provider/native exception text may contain credentials or private data.
         print(
             "Backup was not confirmed. Check its storage maintenance credentials and native tools. "
             "Stop this instance if it is running outside the installed service. An unregistered "
             "instance's first backup needs --admission-directory outside the home and backup. "
-            "An incomplete directory is not a recovery point; an installed service may need attention.",
+            "An incomplete directory is not a recovery point. An installed service may need "
+            "attention. " + _POSTGRESQL_TOOLS,
             file=sys.stderr,
         )
         return 1
@@ -164,7 +187,8 @@ def run_backup_verify(args: argparse.Namespace) -> int:
     except Exception:
         print(
             "Backup verification failed. Use the same stopped instance, selected storage and "
-            "retained recovery directory, with its maintenance credentials and native tools.",
+            "retained recovery directory, with its maintenance credentials and native tools. "
+            + _POSTGRESQL_TOOLS,
             file=sys.stderr,
         )
         return 1
@@ -214,11 +238,16 @@ def run_backup_restore(args: argparse.Namespace) -> int:
             }
         )
         return 0
-    except Exception:
+    except Exception as error:
+        if isinstance(error, BackupCapacityExceeded):
+            print(_CAPACITY_MESSAGE, file=sys.stderr)
+            # Safety capture precedes creation of any restore attempt.
+            if args.restore_action == "prepare":
+                return 1
         print(
             "Recovery was not confirmed. Use backup restore inspect to find the saved attempt. "
             "Review a prepared attempt before apply; use reconcile for an entered replacement. "
-            "An uncertain replacement is never repeated automatically.",
+            "An uncertain replacement is never repeated automatically. " + _POSTGRESQL_TOOLS,
             file=sys.stderr,
         )
         return 1

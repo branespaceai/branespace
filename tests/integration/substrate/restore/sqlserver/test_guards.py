@@ -14,6 +14,34 @@ from tests.support.substrate.sqlserver import (
 
 
 class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
+    def test_event_clock_keeps_utc_milliseconds_at_whole_seconds(self):
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.substrate import events
+        from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+
+        native_row = events.row
+        with open_connection(self.native.owner) as connection:
+            uow = SQLServerUnitOfWork(connection)
+            ledger = events.SQLServerEventStore(connection, uow)
+            for fraction in ("000", "001", "100", "999"):
+                sample = f"2026-01-02T03:04:05.{fraction}"
+
+                def fixed_clock(connection, statement, params, sample=sample):
+                    # Only substitute the clock. Exercise the real INSERT,
+                    # sequence trigger and subsequent ledger read.
+                    sql = statement.replace(
+                        "SYSUTCDATETIME()", f"CAST(N'{sample}' AS datetime2(3))"
+                    )
+                    return native_row(connection, sql, params)
+
+                with self.subTest(fraction=fraction), uow.transaction():
+                    with patch.object(events, "row", side_effect=fixed_clock):
+                        event = ledger.append(
+                            event_type="test.clock", source="test", actor_id=None, payload={}
+                        )
+                    self.assertEqual(event.created_at, sample + "Z")
+                    self.assertEqual(ledger.get_event(event.id).created_at, event.created_at)
+
     def test_native_writer_contention_distinguishes_timeout_release_and_nowait(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event

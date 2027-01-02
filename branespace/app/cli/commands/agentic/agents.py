@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -26,9 +27,13 @@ from branespace.app.cli.presenters.rendering_agents import (
     print_model_embedding_authority_command_result,
     print_model_inference_authority_command_result,
 )
+from branespace.app.cli.presenters.rendering_values import print_sanitized_fields
 from branespace.app.cli.sequential import (
     sequential_agent_run_presets,
     sequential_agent_runs,
+)
+from branespace.app.runtime.computer.execution_terminal import (
+    open_local_computer_execution_controlling_terminal,
 )
 from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetCommandError,
@@ -46,13 +51,16 @@ from branespace.app.services.agents.runs.core import (
     invoke_agent_run_from_local_operator,
 )
 from branespace.app.services.agents.runs.core.authority_commands import (
+    AgentRunAuthorityCommandError,
     AgentRunAuthorityOutcomeUnknown,
 )
 from branespace.app.services.governance.capabilities.invocation_traces import TRACE_FAILED_STATE
+from branespace.app.services.governance.permissions.storage import RESTORED_GRANT_REVIEW_REQUIRED
 from branespace.app.services.memory.operation_authority.authority_commands import (
     MemoryOperationAuthorityOutcomeUnknown,
 )
 from branespace.app.services.models.embedding.authority_commands import (
+    ModelEmbeddingAuthorityCommandError,
     ModelEmbeddingAuthorityOutcomeUnknown,
 )
 from branespace.app.services.models.inference import (
@@ -477,12 +485,20 @@ def register_model_parsers(
     )
     model_embedding_authority_parser = model_embedding_subcommands.add_parser(
         "authority",
-        help="Grant or revoke exact model embedding authority.",
+        help="Inspect, grant or revoke exact model embedding authority.",
     )
     model_embedding_authority_subcommands = model_embedding_authority_parser.add_subparsers(
         dest="model_embedding_authority_command",
         required=True,
     )
+    inspect_parser = model_embedding_authority_subcommands.add_parser(
+        "inspect",
+        help="Read one recorded text permission without contacting the model provider.",
+    )
+    add_home_argument(inspect_parser)
+    inspect_parser.add_argument("--caller-plugin-id", required=True)
+    inspect_parser.add_argument("--authority-scope-digest", required=True)
+    inspect_parser.set_defaults(func=run_model_embedding_authority_inspect)
     model_embedding_authority_grant_parser = model_embedding_authority_subcommands.add_parser(
         "grant",
         help="Grant exact model embedding authority to one caller plugin.",
@@ -494,6 +510,12 @@ def register_model_parsers(
         help="Revoke exact model embedding authority from one caller plugin.",
     )
     add_model_embedding_authority_arguments(model_embedding_authority_revoke_parser)
+    model_embedding_authority_revoke_parser.add_argument(
+        "--restored-index-source",
+        metavar="PLUGIN_ID",
+        help="Review and revoke only a compatible text index's inactive pre-restore grant. "
+        "Requires a local terminal. Checking the model may contact its configured provider.",
+    )
     model_embedding_authority_revoke_parser.set_defaults(func=run_model_embedding_authority_revoke)
 
 
@@ -658,6 +680,18 @@ def agent_run_composition_preset_document_from_args(
     return {field: getattr(args, field) for field, _ in _PRESET_FIELDS}
 
 
+def _authority_failure_message(error, operation, label):
+    # Only the fixed recovery instruction is safe to show instead of the
+    # ordinary failure. Never echo a storage or provider exception.
+    if (
+        operation == "grant"
+        and type(error) in (AgentRunAuthorityCommandError, ModelEmbeddingAuthorityCommandError)
+        and error.args == (RESTORED_GRANT_REVIEW_REQUIRED,)
+    ):
+        return RESTORED_GRANT_REVIEW_REQUIRED
+    return f"{label} authority {operation} failed."
+
+
 def run_agent_runs_authority_command(
     args: argparse.Namespace,
     *,
@@ -678,8 +712,8 @@ def run_agent_runs_authority_command(
     except AgentRunAuthorityOutcomeUnknown:
         print(f"Agent run authority {operation} outcome is unknown.", file=sys.stderr)
         return 1
-    except OSError, RuntimeError, ValueError:
-        print(f"Agent run authority {operation} failed.", file=sys.stderr)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(_authority_failure_message(exc, operation, "Agent run"), file=sys.stderr)
         return 1
 
     print_agent_run_authority_command_result(result)
@@ -824,8 +858,39 @@ def run_model_inference_authority_revoke(args: argparse.Namespace, *, command) -
     return 0
 
 
+def run_model_embedding_authority_inspect(args: argparse.Namespace, *, command) -> int:
+    try:
+        result = command(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            authority_scope_digest=args.authority_scope_digest,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+    except RuntimeError:
+        print("Model embedding authority inspection unavailable.", file=sys.stderr)
+        return 1
+    print_sanitized_fields(
+        result, "app_home", "caller_plugin_id", "authority_scope_digest", "event_revision", "status"
+    )
+    return 0
+
+
 def run_model_embedding_authority_grant(args: argparse.Namespace, *, command) -> int:
     return run_model_embedding_authority_command(args, operation="grant", command=command)
+
+
+def confirm_restored_index_revoke(review):
+    phrase = "revoke restored permission"
+    display = (
+        "Revoke this inactive text embedding permission from before the restore?\n"
+        "It can be shared by multiple indexes. This will grant no access.\n"
+        + json.dumps(review, ensure_ascii=True, indent=2)
+        + f"\nType {phrase} to confirm, or any other line to cancel.\n"
+    )
+    with open_local_computer_execution_controlling_terminal() as terminal:
+        return terminal.present_and_confirm_prepared(
+            display_bytes=display.encode("ascii"), expected_phrase=phrase.encode("ascii")
+        )
 
 
 def run_model_embedding_authority_revoke(args: argparse.Namespace, *, command) -> int:
@@ -851,8 +916,8 @@ def run_model_embedding_authority_command(
     except ModelEmbeddingAuthorityOutcomeUnknown:
         print(f"Model embedding authority {operation} outcome is unknown.", file=sys.stderr)
         return 1
-    except OSError, RuntimeError, TypeError, ValueError:
-        print(f"Model embedding authority {operation} failed.", file=sys.stderr)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        print(_authority_failure_message(exc, operation, "Model embedding"), file=sys.stderr)
         return 1
 
     print_model_embedding_authority_command_result(result)

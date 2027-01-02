@@ -21,6 +21,8 @@ from branespace.kernel.services.branes.identity_facts import (
     require_relation_fact,
 )
 
+_RECORD_EVENT_PAGE_SIZE = 256
+
 _FACT_KEYS = frozenset(
     (
         "schema_version",
@@ -150,9 +152,30 @@ def verify_backup_database_document(content_store, reference, version_id, object
         raise CoreStorageUnavailable("Backup record database content is invalid.") from None
 
 
+def record_event_rows(snapshot, fetch_page, limit):
+    """Finish each native read before checking its facts on the same connection."""
+    # Each retained version has one create/replace fact and at most one tombstone.
+    remaining = 2 * limit
+    after = 0
+    while True:
+        snapshot.require_active()
+        size = min(_RECORD_EVENT_PAGE_SIZE, remaining + 1)
+        rows = fetch_page(snapshot._connection, after, size)
+        if len(rows) > remaining:
+            raise CoreStorageUnavailable("Backup exceeds its record provenance limit.")
+        for row in rows:
+            if row["sequence"] <= after:
+                raise CoreStorageUnavailable("Backup record event order is invalid.")
+            after = row["sequence"]
+            yield row
+        if len(rows) < size:
+            return
+        remaining -= len(rows)
+
+
 def collect_verified_record_object_relations(
     snapshot,
-    rows,
+    fetch_events,
     *,
     parse_event,
     parse_metadata,
@@ -168,11 +191,9 @@ def collect_verified_record_object_relations(
     content_store,
     limit,
 ):
-    if len(rows) > 2 * limit:
-        raise CoreStorageUnavailable("Backup exceeds its record provenance limit.")
     result, versions, revisions, owners = {}, {}, {}, set()
     connection = snapshot._connection
-    for raw in rows:
+    for raw in record_event_rows(snapshot, fetch_events, limit):
         snapshot.require_active()
         event = parse_event(raw)
         metadata = parse_metadata(event)

@@ -144,6 +144,16 @@ class OraclePersonalBackupTests(
             )
         return current
 
+    def test_unchanged_ordinary_backups_retain_both_archives(self):
+        first_directory = self.directory
+        first = self.create()
+        self.directory = self.root / "second"
+        second = self.create()
+        self.assertEqual(first.fingerprint, second.fingerprint)
+        require_backup_receipt(self, second)
+        self.directory = first_directory
+        require_backup_receipt(self, first)
+
     def test_capture_excludes_writers_and_schema_changes_and_retains_native_archive(self):
         export = archive.export_core
 
@@ -278,6 +288,30 @@ class OraclePersonalRestoreTests(unittest.TestCase):
         with self.assertRaises(CoreStorageUnavailable):
             self.select()
 
+    def test_restore_without_intervening_writes_captures_safety_archive(self):
+        backup = self.create()
+        export = archive.export_core
+
+        def inspect_safety(*args, **kwargs):
+            result = export(*args, **kwargs)
+            self.assertEqual(result.fingerprint, backup.fingerprint)
+            return result
+
+        with patch.object(archive, "export_core", side_effect=inspect_safety) as capture:
+            record = self.prepare()
+        capture.assert_called_once()
+        self.assertEqual(record.phase, "prepared")
+        settled = self.apply(record)
+        self.assertEqual(settled.phase, "settled")
+        self.assertEqual(self.reconcile(record), settled)
+        self.assertNotEqual(settled.admission.history_id, backup.fingerprint.history.history_id)
+        with (
+            select_core_storage(self.home, vault=self.vault) as selected,
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertIsNotNone(session.branes.get_brane(self.message.message_id))
+
     def test_native_database_and_files_restore_with_new_history_and_fresh_writes(self):
         content = b"Synthetic physical Oracle backup file\0" * 50_000
         artifact = self.artifact(content)
@@ -325,7 +359,7 @@ class OraclePersonalRestoreTests(unittest.TestCase):
         backup = self.create()
         candidate = replace(admitted_provider(engine="oracle"), artifact_digest="4" * 64)
 
-        def provider(*, engine):
+        def provider(*, engine, fresh=False):
             self.assertEqual(engine, "oracle")
             return candidate
 

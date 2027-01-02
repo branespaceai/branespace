@@ -19,6 +19,7 @@ MAX_DOCUMENT_BYTES = 131_072
 MAX_REQUEST_BYTES = 65_536
 MAX_HEADER_BYTES = 16_384
 MAX_ENVELOPE_BYTES = 262_144
+UPDATE_ENCODING_REJECTED = b'{"error":"unsupported_update_encoding"}'
 
 
 class HttpsLimits(NamedTuple):
@@ -72,6 +73,9 @@ def exchange(payload: bytes) -> bytes:
         client.stream(request["method"], request["url"], headers=headers, content=body) as response,
     ):
         if response.headers.get("content-encoding", "identity") != "identity":
+            if request["profile"] == "application_updates":
+                # Report only the rejection, without reading the body or forwarding headers.
+                return UPDATE_ENCODING_REJECTED
             raise ValueError("unsupported encoding")
         if sum(len(name) + len(value) for name, value in response.headers.raw) > MAX_HEADER_BYTES:
             raise _ResponseLimitExceeded

@@ -158,7 +158,7 @@ class PostgreSQLPersonalRestoreTests(unittest.TestCase):
         backup = self.create()
         candidate = replace(admitted_provider(engine="postgresql"), artifact_digest="4" * 64)
 
-        def provider(*, engine):
+        def provider(*, engine, fresh=False):
             self.assertEqual(engine, "postgresql")
             return candidate
 

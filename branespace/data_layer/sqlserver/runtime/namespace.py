@@ -482,7 +482,9 @@ class SQLServerManagedNamespace(_RuntimeNamespace):
             transactions = SQLServerUnitOfWork(connection)
             self._require_current_core(connection, transactions=transactions)
             reader = SQLServerHistoryReader(connection, transactions)
-            reader.require_current(admission)
+            with transactions.coherent_read():
+                reader.require_current(admission)
+                self._require_restore_stamp(connection, stamp, {"ready", "recovery"})
             require_catalog(connection)
             from branespace.data_layer.sqlserver.runtime.archive import finish_native_restoration
 

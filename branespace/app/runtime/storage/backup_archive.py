@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 from branespace.bootstrap.storage.files import _publish_bytes, _read_bytes
 from branespace.bootstrap.storage.history import RetainedCoreBackup, _admission, _payload
 from branespace.kernel.domain.substrate.storage import (
+    BackupCapacityExceeded,
     CoreRestoreRetention,
     CoreStorageFingerprint,
     CoreStorageRevision,
@@ -21,6 +22,8 @@ from .backup_configuration import ConfigurationArchive
 from .backup_objects import ObjectArchiveManifest, capture_objects, private_archive_directory
 
 _MANIFEST = "manifest.json"
+# Includes table counts, page digests, retention chunks and deletion exclusions.
+_MAX_MANIFEST_BYTES = 512 * 1024
 _REVIEW_PART_BYTES = 60_000
 _MAX_REVIEW_BYTES = 8 * 1024 * 1024
 
@@ -129,8 +132,8 @@ class CoreBackupManifest:
 
     def to_bytes(self):
         raw = _raw(self)
-        if len(raw) > 65536:
-            raise CoreStorageUnavailable("Backup manifest exceeds its supported metadata size.")
+        if len(raw) > _MAX_MANIFEST_BYTES:
+            raise BackupCapacityExceeded("Backup manifest exceeds its supported metadata size.")
         return raw
 
     def receipt(self):
@@ -144,6 +147,8 @@ class CoreBackupManifest:
 
     @classmethod
     def from_bytes(cls, raw):
+        if type(raw) is not bytes or len(raw) > _MAX_MANIFEST_BYTES:
+            raise CoreStorageUnavailable("Backup manifest is invalid or too large.")
         try:
             value = _payload(raw)
             revision, fingerprint = value["revision"], value["fingerprint"]
@@ -180,14 +185,14 @@ class CoreBackupManifest:
 
 def publish_manifest(directory: Path, manifest: CoreBackupManifest):
     with private_archive_directory(directory) as descriptor:
-        if _read_bytes(descriptor, _MANIFEST, max_bytes=65536) is not None:
+        if _read_bytes(descriptor, _MANIFEST, max_bytes=_MAX_MANIFEST_BYTES) is not None:
             raise CoreStorageUnavailable("Backup manifest has already been published.")
-        _publish_bytes(descriptor, _MANIFEST, manifest.to_bytes(), max_bytes=65536)
+        _publish_bytes(descriptor, _MANIFEST, manifest.to_bytes(), max_bytes=_MAX_MANIFEST_BYTES)
 
 
 def read_manifest(directory: Path, *, retained: RetainedCoreBackup):
     with private_archive_directory(directory) as descriptor:
-        raw = _read_bytes(descriptor, _MANIFEST, max_bytes=65536)
+        raw = _read_bytes(descriptor, _MANIFEST, max_bytes=_MAX_MANIFEST_BYTES)
     if raw is None or hashlib.sha256(raw).hexdigest() != retained.manifest_digest:
         raise CoreStorageUnavailable(
             "Backup manifest lacks exact independently retained provenance."
@@ -205,7 +210,7 @@ def inspect_retained_manifest(directory: Path, lease) -> CoreBackupManifest | No
     reuse of its files. Only a separately authorized capture may use a new path.
     """
     with private_archive_directory(directory) as descriptor:
-        raw = _read_bytes(descriptor, _MANIFEST, max_bytes=65536)
+        raw = _read_bytes(descriptor, _MANIFEST, max_bytes=_MAX_MANIFEST_BYTES)
     if raw is None:
         return None
     candidate = CoreBackupManifest.from_bytes(raw)

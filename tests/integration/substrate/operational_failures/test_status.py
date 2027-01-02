@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
+import uuid
 from contextlib import closing
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.operational_failures.commands import (
@@ -242,6 +244,144 @@ class OperationalStatusTests(unittest.TestCase):
                 scope=scope,
                 resolves=resolves,
             )
+
+    @unittest.skipUnless(os.name == "posix", "personal archive custody currently requires POSIX")
+    def test_backup_keeps_failure_and_resolution_evidence_without_archiving_labels(self):
+        from branespace.app.services.backups.personal import create_personal_backup
+
+        label = FailureEvidence("object", "capability-invocation:synthetic")
+        failure = self.observe(replace(self.observation, evidence=(label,)))
+        self.claim(failure)
+        self.proof = (FailureEvidence("object", "recovery:proof"),)
+        failed = self.result("failed")
+        with self.transactions.transaction() as scope:
+            self.service.resolve_failure(
+                failure_id=failure.failure_id,
+                expected_revision=failed.revision,
+                evidence=(FailureEvidence("object", "resolution:proof"),),
+                scope=scope,
+            )
+        self.observe(replace(self.observation, evidence=(FailureEvidence("object", "new:call"),)))
+        manifest = create_personal_backup(
+            home=self.home,
+            directory=self.home.parent / "archive",
+            admission_directory=self.home.parent / "admission",
+        )
+        self.assertEqual((manifest.objects.object_count, manifest.objects.reference_count), (0, 0))
+
+    def test_backup_checks_object_evidence_identity_and_membership(self):
+        from branespace.data_layer.common.runtime.objects import (
+            _content_reference,
+            _iter_content_relations,
+        )
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        label = FailureEvidence("object", "capability-invocation:synthetic")
+        self.observe(replace(self.observation, evidence=(label,)))
+        (link,) = self.service.relations.list_relations_for_target_by_types(
+            target_type="object",
+            target_id=label.target_id,
+            relation_types=("core.operational_failure.evidence",),
+            limit=2,
+        )
+
+        def verify(relation):
+            relations = self.service.relations
+            with patch.object(relations, "get_relation", return_value=relation):
+                return list(
+                    _iter_content_relations(
+                        Mock(),
+                        {relation.id},
+                        branes=self.service.branes,
+                        events=self.events,
+                        relations=relations,
+                        retained_content=set(),
+                        artifact_objects={},
+                        schedule_objects=set(),
+                        record_objects={},
+                    )
+                )
+
+        self.assertEqual(verify(link), [])
+        event = self.events.get_event(link.source_event_id)
+        for forged in (replace(event, source="other"), replace(event, actor_id="other")):
+            with (
+                patch.object(self.events, "list_events_by_type", side_effect=[(forged,), ()]),
+                self.assertRaises(CoreStorageUnavailable),
+            ):
+                verify(link)
+        failure, evidence = link.participants
+        other = replace(evidence, target_id="capability-invocation:other")
+        derived = uuid.uuid5(uuid.NAMESPACE_URL, f"{link.source_event_id}:object:{other.target_id}")
+        for invalid in (
+            replace(link, id=str(uuid.uuid4())),
+            replace(link, source_event_id=str(uuid.uuid4())),
+            replace(link, participants=(failure, replace(evidence, role="content"))),
+            replace(link, participants=(replace(failure, target_id=str(uuid.uuid4())), evidence)),
+            replace(link, id=str(derived), participants=(failure, other)),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(CoreStorageUnavailable):
+                verify(invalid)
+        unknown = replace(link, relation_type="example.unknown")
+        self.assertEqual(verify(unknown), [unknown])
+        with self.assertRaisesRegex(CoreStorageUnavailable, "unsupported object-reference"):
+            _content_reference(unknown)
+
+    def test_backup_cannot_detach_an_object_proof_from_its_recovery_request(self):
+        from branespace.data_layer.common.runtime.objects import _require_failure_history
+        from branespace.kernel.domain.substrate.operational_failures import (
+            OPERATIONAL_FAILURE_EVENT_TYPES,
+        )
+
+        self.claim(self.observe())
+        self.proof = (FailureEvidence("object", "recovery:proof"),)
+        failed = self.result("failed")
+        first, request, result = self.events.list_events_by_type(
+            event_types=OPERATIONAL_FAILURE_EVENT_TYPES
+        )
+        for event in (result, replace(result, payload=dict(result.payload, request=None))):
+            pending = {failed.failure_id: {(event.id, self.proof[0].target_id)}}
+            with patch.object(
+                self.events, "list_events_by_type", side_effect=[(first, request), (event,), ()]
+            ):
+                if event is result:
+                    _require_failure_history(
+                        Mock(), pending, branes=self.service.branes, events=self.events
+                    )
+                    self.assertFalse(pending)
+                else:
+                    with self.assertRaises(ValueError):
+                        _require_failure_history(
+                            Mock(), pending, branes=self.service.branes, events=self.events
+                        )
+
+    def test_backup_checks_later_pages_after_the_last_object_label(self):
+        from branespace.data_layer.common.runtime.objects import _require_failure_history
+        from branespace.kernel.domain.substrate.operational_failures import (
+            OPERATIONAL_FAILURE_EVENT_TYPES,
+        )
+
+        label = FailureEvidence("object", "capability-invocation:synthetic")
+        failure = self.observe(replace(self.observation, evidence=(label,)))
+        self.claim(self.observe())  # Subsequent facts use only job and event evidence.
+        self.result("succeeded", resolves=True)
+        first, later, request, resolved = self.events.list_events_by_type(
+            event_types=OPERATIONAL_FAILURE_EVENT_TYPES
+        )
+
+        def verify(*tail):
+            pending = {failure.failure_id: {(first.id, label.target_id)}}
+            with patch.object(self.events, "list_events_by_type", side_effect=[(first,), tail, ()]):
+                _require_failure_history(
+                    Mock(), pending, branes=self.service.branes, events=self.events
+                )
+            self.assertFalse(pending)
+
+        verify(later, request, resolved)
+        with self.assertRaises(ValueError):
+            verify(replace(later, payload=dict(later.payload, revision=99)))
+        with self.assertRaises(ValueError):
+            verify(later, request, resolved, replace(first, sequence=resolved.sequence + 1))
 
     def test_new_recovery_options_preserve_the_old_unknown_fact_and_replay(self):
         original = replace(self.observation, outcome="outcome_unknown", actions=())

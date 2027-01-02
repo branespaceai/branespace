@@ -198,6 +198,72 @@ class OracleNativeArchiveTests(unittest.TestCase):
             MagicMock(), "TEST_DIRECTORY", "TEST_OWNER", Mock(), time.monotonic() + 5
         )
 
+    def test_owned_staging_cleanup_uses_database_file_presence(self):
+        for present in (0, 1):
+            with self.subTest(present=present):
+                pump = self.pump()
+                cursor = pump.connection.cursor.return_value.__enter__.return_value
+                cursor.execute.return_value.fetchone.return_value = (present,)
+                pump.owned_files.add("owned.dmp")
+                pump.remove("owned.dmp")
+                if present:
+                    cursor.callproc.assert_called_once_with(
+                        "UTL_FILE.FREMOVE", ["TEST_DIRECTORY", "owned.dmp"]
+                    )
+                else:
+                    cursor.callproc.assert_not_called()
+                self.assertFalse(pump.owned_files)
+
+    def test_incomplete_staging_evidence_preserves_ownership_without_removal(self):
+        for result in (None, (), (None,), (False,), ("0",), (2,), (1, 0)):
+            with self.subTest(result=result):
+                pump = self.pump()
+                cursor = pump.connection.cursor.return_value.__enter__.return_value
+                cursor.execute.return_value.fetchone.return_value = result
+                pump.owned_files.add("owned.dmp")
+                with self.assertRaises(CoreStorageUnavailable):
+                    pump.remove("owned.dmp")
+                cursor.callproc.assert_not_called()
+                self.assertEqual(pump.owned_files, {"owned.dmp"})
+
+    def test_export_checks_both_staging_names_before_dispatch(self):
+        snapshot = Mock()
+        regular, safety = "br_e_test.dmp", "br_e_test_safety.dmp"
+        for occupied in (None, regular, safety):
+            with self.subTest(occupied=occupied):
+                pump = Mock()
+                pump.exists.side_effect = lambda name, occupied=occupied: name == occupied
+                pump.run.side_effect = CoreStorageUnavailable("synthetic dispatch stop")
+                with (
+                    patch.object(self.archive, "sequence_states", return_value=()),
+                    patch.object(self.archive, "_job", return_value="BR_E_TEST") as job,
+                    patch.object(self.archive, "_archive", return_value=nullcontext()),
+                    patch.object(self.archive, "_staging_pump", return_value=nullcontext(pump)),
+                    self.assertRaisesRegex(
+                        CoreStorageUnavailable,
+                        "prior-job inspection" if occupied else "synthetic dispatch stop",
+                    ),
+                ):
+                    self.archive.export_core(snapshot, "unrelated-path")
+                job.assert_called_once_with(snapshot.fingerprint.return_value, "E")
+                if occupied:
+                    pump.run.assert_not_called()
+                else:
+                    pump.run.assert_called_once_with("EXPORT", "BR_E_TEST", regular)
+                pump.remove.assert_not_called()
+
+    def test_inspection_does_not_claim_a_matching_replacement_file(self):
+        pump = Mock()
+        with (
+            patch.object(self.archive, "_native_connection", return_value=nullcontext(Mock())),
+            patch.object(self.archive, "_pump_for", return_value=pump),
+            patch.object(self.archive, "_job", return_value="BR_R_TEST"),
+            patch.object(self.archive, "compile_recovered_schema"),
+        ):
+            self.archive.inspect_native_replacement(Mock(), Mock(), time.monotonic() + 5)
+        pump.inspect.assert_called_once_with("BR_R_TEST", "IMPORT")
+        pump.remove.assert_not_called()
+
     def test_terminal_success_does_not_erase_earlier_job_errors(self):
         pump = self.pump()
         pump.status = Mock(side_effect=[("EXECUTING", 1), ("COMPLETED", 0)])

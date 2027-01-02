@@ -84,6 +84,7 @@ from branespace.app.services.governance.identity.managed import (
 from branespace.app.services.governance.secrets.composition import compose_local_secret_commands
 from branespace.app.services.models.embedding.authority_commands import (
     grant_model_embedding_authority,
+    inspect_model_embedding_authority,
     revoke_model_embedding_authority,
 )
 from branespace.app.services.models.inference import invoke_local_model_inference
@@ -388,7 +389,9 @@ def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
 
 
 def has_malformed_model_embedding_authority_leaf(argv: Sequence[str]) -> bool:
-    return is_model_embedding_authority_command_argv(argv) and _malformed_leaf(argv, _GRANT_REVOKE)
+    return is_model_embedding_authority_command_argv(argv) and _malformed_leaf(
+        argv, (*_GRANT_REVOKE, "inspect")
+    )
 
 
 def has_malformed_model_embedding_preset_leaf(argv: Sequence[str]) -> bool:
@@ -692,6 +695,7 @@ def _dispatch(args: argparse.Namespace, *, selected_storage: SelectedCoreStorage
     authority_commands = {
         agents.run_agent_runs_authority_grant: grant_agent_run_authority,
         agents.run_agent_runs_authority_revoke: revoke_agent_run_authority,
+        agents.run_model_embedding_authority_inspect: inspect_model_embedding_authority,
         agents.run_model_embedding_authority_grant: grant_model_embedding_authority,
         agents.run_model_embedding_authority_revoke: revoke_model_embedding_authority,
         agents.run_model_inference_authority_grant: grant_model_inference_authority,
@@ -708,6 +712,19 @@ def _dispatch(args: argparse.Namespace, *, selected_storage: SelectedCoreStorage
     if args.func in authority_commands:
         provider = conversation_storage(selected_storage)
         command = authority_commands[args.func]
+        if (
+            args.func is agents.run_model_embedding_authority_revoke
+            and args.restored_index_source is not None
+        ):
+            from branespace.app.services.relevance.runtime.restored_embedding import (
+                revoke_restored_index_embedding,
+            )
+
+            command = partial(
+                revoke_restored_index_embedding,
+                source_plugin_id=args.restored_index_source,
+                confirm=agents.confirm_restored_index_revoke,
+            )
         if isinstance(command, dict):
             command = command[args.memory_role]
         return args.func(args, command=partial(command, storage_provider=provider))

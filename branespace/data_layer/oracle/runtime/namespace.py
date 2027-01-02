@@ -476,7 +476,9 @@ class OracleManagedNamespace(_RuntimeNamespace):
             transactions = OracleUnitOfWork(connection)
             self._require_current_core(connection, transactions=transactions)
             reader = OracleHistoryReader(connection, transactions)
-            reader.require_current(admission)
+            with transactions.coherent_read():
+                reader.require_current(admission)
+                self._require_restore_stamp(connection, stamp, {"ready", "recovery"})
             require_catalog(connection)
             # Refresh static privileges from the trusted deployment binding.
             # Dynamic grants were restored exactly from authenticated custody;

@@ -91,6 +91,41 @@ class OraclePermissionParameterTests(unittest.TestCase):
                     self.assertIn("scoped_fact_coordinate", statement)
                     connection.createlob.assert_not_called()
 
+    def test_scalar_and_set_reads_filter_digest_first_and_compare_every_full_key(self):
+        from dataclasses import asdict
+
+        from branespace.data_layer.oracle.governance.permissions.queries import (
+            _latest_fact_statement,
+        )
+        from branespace.data_layer.oracle.governance.permissions.scoped import (
+            current_grant_query_parts,
+        )
+        from branespace.kernel.domain.governance.permissions import RiskClass
+        from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+
+        grant = ScopedPermissionGrant(
+            "fixture", "fixture.read", RiskClass.LOW, "fixture.v1", "sha256:" + "a" * 64
+        )
+        fields = asdict(grant)
+        scalar, _ = _latest_fact_statement(fields, ("kernel.permission.scoped_granted",), 42)
+        parts, *_ = current_grant_query_parts(grant, known_head=(1, 2))
+        for statement, prefix in ((scalar, ""), (parts[0], "operation_grant_")):
+            with self.subTest(prefix=prefix):
+                self.assertEqual(statement.count("DBMS_LOB.COMPARE("), len(fields))
+                first = statement.index("DBMS_LOB.COMPARE(")
+                self.assertLess(first, statement.index("scoped_fact_coordinate("))
+                self.assertIn(
+                    "authority_scope_digest", statement[first : statement.index("=0", first)]
+                )
+                for name in fields:
+                    self.assertIn(
+                        f"DBMS_LOB.COMPARE(JSON_VALUE(payload_json, '$.{name}.stringOnly()' "
+                        f"RETURNING CLOB), :{prefix}{name})=0",
+                        statement,
+                    )
+        self.assertIn("sequence < :before_sequence", scalar)
+        self.assertIn(":retention_known_invalid", parts[0])
+
     def test_long_coordinate_keeps_locator_fallback_after_risk_normalization(self):
         from branespace.data_layer.oracle.database.statements import _read_parameters
         from branespace.data_layer.oracle.governance.permissions.queries import (

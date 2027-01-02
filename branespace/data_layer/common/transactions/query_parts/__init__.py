@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 from importlib import import_module
 
+from branespace.data_layer.common.transactions.query_parts.skill_events import runtime_event_guard
 from branespace.kernel.domain.extensions.preparation_changes import preparation_event_filter
 
 
@@ -361,7 +362,9 @@ def preparation_frontier_part(cursor, index, *, runtime_only, dialect, namespace
     ):
         raise ValueError("Preparation frontier selector is invalid.")
     filters = preparation_event_filter(runtime_only)
-    shape, constants = _preparation_frontier_shape(prefix, dialect, full_event, *filters)
+    shape, constants = _preparation_frontier_shape(
+        prefix, dialect, full_event, runtime_only, *filters
+    )
     return (
         *shape,
         dict(constants) | {prefix + "sequence": 0 if cursor is None else cursor.sequence},
@@ -369,7 +372,7 @@ def preparation_frontier_part(cursor, index, *, runtime_only, dialect, namespace
 
 
 @lru_cache(maxsize=128)
-def _preparation_frontier_shape(prefix, dialect, full_event, event_types, sources):
+def _preparation_frontier_shape(prefix, dialect, full_event, runtime_only, event_types, sources):
     bind = (
         (lambda name: ":" + name)
         if dialect in ("sqlite", "oracle")
@@ -404,7 +407,9 @@ def _preparation_frontier_shape(prefix, dialect, full_event, event_types, source
             + bind(prefix + "sequence")
             + " AND ("
             + " OR ".join(filters)
-            + ")) THEN 1 ELSE 0 END AS "
+            + ")"
+            + (runtime_event_guard(dialect) if runtime_only else "")
+            + ") THEN 1 ELSE 0 END AS "
             + prefix
             + "changed",
         ),

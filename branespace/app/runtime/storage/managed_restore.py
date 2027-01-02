@@ -423,6 +423,7 @@ def reconcile_managed_restore(*, home: Path, configuration_file: Path, restore_i
                 raise CoreStorageUnavailable("Restore provider artifact changed.")
             current = _candidate(selected, intent)
             if current == intent.backup.admission and record.phase == "entered":
+                require_closed_restore_record(anchor, intent)
                 with _with_history(selected, current) as recovery:
                     namespace = recovery.restoration_storage()
                     departed = NamespaceStamp(
@@ -437,8 +438,23 @@ def reconcile_managed_restore(*, home: Path, configuration_file: Path, restore_i
                         current = _publish_restore(lease, anchor, intent, retention)
             elif current.transition_digest == intent.transition().digest:
                 selected.restoration_storage().verify_publication(current, retention)
-                if anchor.inspect().phase == "closed":
-                    observe_restore_publication(anchor, intent, current)
+                state = anchor.inspect()
+                if state.phase == "ready":
+                    # Files preceded external admission. Only the native generation
+                    # and the final journal acknowledgement may still be pending.
+                    if (
+                        record.admission != current
+                        or state.admission != current
+                        or selected.history_binding.admission != current
+                        or (state.restore_id, state.intent_digest)
+                        != (intent.restore_id, intent.digest)
+                    ):
+                        raise CoreStorageUnavailable(
+                            "Restore publication differs from its fixed receipt."
+                        )
+                    selected.restoration_storage().finish_restoration(intent.transition(), current)
+                    return settle_restore_record(anchor, intent, current)
+                observe_restore_publication(anchor, intent, current)
             else:
                 raise CoreStorageUnavailable(
                     "Replacement is not positively verified; recovery stays closed without replay."

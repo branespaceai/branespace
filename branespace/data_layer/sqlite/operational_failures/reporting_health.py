@@ -11,8 +11,10 @@ import os
 import re
 import stat
 import tempfile
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from time import sleep
 from uuid import uuid4
 
 from branespace.kernel.domain.substrate.operational_failures import (
@@ -20,6 +22,7 @@ from branespace.kernel.domain.substrate.operational_failures import (
     OperationalStatusUnavailable,
     reporting_gap_id,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 _MARKER = "operational-status-unavailable"
 
@@ -122,7 +125,26 @@ def mark_reporting_unavailable(
     ).encode()
     # Atomic replacement cannot expose a partly written healthy/acknowledged cut.
     # Independent writers may supersede one another, but each creates a new gap.
-    temporary = None
+    if os.name == "nt":
+        with _windows_home(path, writable=True) as (api, parent):
+            _publish(path, data)
+            api.flush(parent)
+        return
+    _publish(path, data)
+    parent = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
+def _temporary_identity(path: Path):
+    info = path.lstat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_mode, info.st_nlink
+
+
+def _publish(path: Path, data: bytes) -> None:
+    temporary = original = None
     try:
         with tempfile.NamedTemporaryFile(
             dir=path.parent, prefix=".reporting-", delete=False
@@ -131,26 +153,97 @@ def mark_reporting_unavailable(
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
+        if os.name == "nt":
+            # A reader can briefly deny deletion of the previous marker. Retry
+            # only the refused rename of this same flushed file, never a flush.
+            original = _temporary_identity(temporary)
+            for delay in (0.002, 0.004, 0.008, 0.016):
+                try:
+                    os.replace(temporary, path)
+                except PermissionError as error:
+                    if getattr(error, "winerror", None) not in (5, 32):
+                        raise
+                    sleep(delay)
+                    if _temporary_identity(temporary) != original:
+                        raise
+                else:
+                    temporary = None
+                    return
         os.replace(temporary, path)
         temporary = None
-        parent = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(parent)
-        finally:
-            os.close(parent)
     finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        # Never clean up a different file now occupying the temporary name.
+        with suppress(FileNotFoundError):
+            if temporary is not None and (
+                original is None or _temporary_identity(temporary) == original
+            ):
+                temporary.unlink()
+
+
+@contextmanager
+def _windows_home(path: Path, *, writable: bool):
+    """Retain the no-reparse ancestors, including the home being flushed."""
+    from branespace.data_layer.common.native_files.windows import _parts
+    from branespace.data_layer.common.native_files.windows_api import WindowsDatabaseApi
+
+    try:
+        parts = _parts(path)
+    except CoreStorageUnavailable:
+        # The reporting fallback handles filesystem failures as OSError.
+        raise OSError("operational reporting path is unavailable") from None
+    api = WindowsDatabaseApi()
+    with ExitStack() as stack:
+        parent = None
+        for index, name in enumerate(parts[:-1]):
+            parent = stack.enter_context(
+                api.opened(
+                    parent, name, directory=True, writable=writable and index == len(parts) - 2
+                )
+            )
+            if index == 0:
+                api.local_volume(parent)
+        yield api, parent
+
+
+def _read_windows_marker(path: Path) -> ReportingGap | None:
+    import msvcrt
+
+    with _windows_home(path, writable=False) as (api, parent):
+        try:
+            handle = api.open(parent, path.name, directory=False)
+        except FileNotFoundError:
+            return None
+        try:
+            api.no_named_streams(handle, api.facts(handle))
+            descriptor = msvcrt.open_osfhandle(handle, os.O_BINARY | os.O_NOINHERIT | os.O_RDONLY)
+        except BaseException:
+            api.close(handle)
+            raise
+        # The CRT owns the handle. It denies deletion and writers through the read.
+        try:
+            return _read_marker(path, descriptor)
+        finally:
+            os.close(descriptor)
 
 
 def read_reporting_gap(home: Path) -> ReportingGap | None:
     path = Path(home) / _MARKER
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return None
+        if os.name == "nt":
+            return _read_windows_marker(path)
+        try:
+            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return None
+        try:
+            return _read_marker(path, descriptor)
+        finally:
+            os.close(descriptor)
     except OSError:
         raise OperationalStatusUnavailable("operational reporting cannot be verified") from None
+
+
+def _read_marker(path: Path, descriptor: int) -> ReportingGap:
     try:
         before = os.fstat(descriptor)
         if not stat.S_ISREG(before.st_mode) or before.st_size > 8192:
@@ -167,9 +260,13 @@ def read_reporting_gap(home: Path) -> ReportingGap | None:
                 item.st_mode,
             )
 
-        if coordinates(os.fstat(descriptor)) != coordinates(before) or coordinates(
-            path.lstat()
-        ) != coordinates(before):
+        # Windows keeps the whole path pinned, and stat and fstat have different
+        # ctime semantics. Compare the same descriptor before and after the read.
+        if (
+            len(data) != before.st_size
+            or coordinates(os.fstat(descriptor)) != coordinates(before)
+            or (os.name != "nt" and coordinates(path.lstat()) != coordinates(before))
+        ):
             raise ValueError
         identity = hashlib.sha256(json.dumps(coordinates(before)).encode() + data).hexdigest()
         if not data:
@@ -199,8 +296,6 @@ def read_reporting_gap(home: Path) -> ReportingGap | None:
         )
     except ValueError, TypeError, OSError:
         raise OperationalStatusUnavailable("operational reporting evidence is invalid") from None
-    finally:
-        os.close(descriptor)
 
 
 def require_reporting_complete(home: Path) -> None:

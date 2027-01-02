@@ -705,6 +705,7 @@ jobs:
           tests.integration.substrate.restore.windows.test_objects
           tests.integration.substrate.restore.windows.test_anchor
           tests.integration.substrate.restore.windows.test_update_inspection
+          tests.integration.substrate.operational_failures.test_reporting_coverage
 
       - name: Check SQL Server shared media against native Windows file sharing
         if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-storage' || inputs.focused_check == 'windows-media' }}

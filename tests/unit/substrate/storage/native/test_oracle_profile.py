@@ -112,6 +112,14 @@ class OracleMutationProfileTests(unittest.TestCase):
         )
         self.assertTrue(self.module.change_tracking_eligible(self.connection))
 
+    def test_data_pump_line_endings_preserve_complete_guard_programs(self):
+        for suffix in ("\n", "\r\n", "\n\n"):
+            restored = [
+                guard | {"trigger_body": guard["trigger_body"] + suffix} for guard in self.guards
+            ]
+            with self.subTest(suffix=suffix), patch.object(self, "guards", restored):
+                self.assertTrue(self.module.change_tracking_eligible(self.connection))
+
     def test_changed_guard_body_or_missing_guard_refuses_eligibility(self):
         guard = next(value for value in self.guards if value["table_name"] == "EVENTS")
         original = guard["trigger_body"]
@@ -119,6 +127,10 @@ class OracleMutationProfileTests(unittest.TestCase):
             original.replace("revision=revision+1", "revision=revision"),
             original.replace("SQL%ROWCOUNT<>1", "SQL%ROWCOUNT<0"),
             original + " NULL;",
+            original + " NULL;\n",
+            original + " \n",
+            original.replace("clock is", "clock  is") + "\n",
+            None,
         ):
             with self.subTest(body_changed=True):
                 guard["trigger_body"] = body

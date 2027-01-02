@@ -19,6 +19,7 @@ from branespace.data_layer.common.transactions import admission_rows
 from branespace.data_layer.common.transactions.admission import require_physical_schema
 from branespace.data_layer.common.transactions.phase import observed_current_history
 from branespace.data_layer.common.transactions.query_parts import owner_branches
+from branespace.data_layer.common.transactions.query_parts.skill_events import runtime_event_guard
 from branespace.data_layer.common.transactions.schema_current import COLUMNS as SCHEMA_COLUMNS
 from branespace.data_layer.common.transactions.schema_current import (
     compiled_manifest,
@@ -383,7 +384,8 @@ UNION ALL SELECT 'storage_{kind}_participant', relation_id, position FROM storag
 UNION ALL SELECT 'storage_{kind}_count', :storage_{kind}_id, (SELECT COUNT(*) FROM storage_{kind}_touching) FROM dual"""
 _CURSOR_KEYS = """SELECT 'storage_cursor', id, 0 FROM events WHERE sequence=:storage_cursor_sequence
 UNION ALL SELECT 'storage_runtime_changed', CAST(NULL AS VARCHAR2(512)), CASE WHEN EXISTS (SELECT 1 FROM events
-    WHERE sequence>:storage_cursor_sequence AND (event_type IN ({runtime_types}) OR source IN ({runtime_sources})))
+    WHERE sequence>:storage_cursor_sequence AND (event_type IN ({runtime_types}) OR source IN ({runtime_sources}))
+    {runtime_filter})
     THEN 1
     ELSE 0 END FROM dual"""
 _CURRENT_ADMISSION_COLUMNS = tuple(
@@ -465,7 +467,9 @@ def _admission_filter():
         names = tuple(f"storage_{category}_{index}" for index in range(len(values)))
         parameters.update(zip(names, values, strict=True))
         clauses[category] = ",".join(":" + name for name in names)
-    return tuple(parameters.items()), _CURSOR_KEYS.format(**clauses)
+    return tuple(parameters.items()), _CURSOR_KEYS.format(
+        runtime_filter=runtime_event_guard("oracle"), **clauses
+    )
 
 
 def decode_current_admission_records(

@@ -3,6 +3,7 @@
 import tempfile
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.kernel.domain.agents.sessions.deletion import permanent_exclusions_digest
@@ -32,7 +33,7 @@ def history_transition(identity, history, departed, head):
     )
 
 
-def require_replacement_history(case, restoration_type):
+def require_replacement_history(case, restoration_type, *, first_effect):
     history = case.enroll()
     provider = case.provider(history)
     key = dict(scope_type="test", scope_id="restore", key="document")
@@ -105,6 +106,25 @@ def require_replacement_history(case, restoration_type):
         case.assertEqual(session.history.current(), admission)
     with case.assertRaises(CoreStorageUnavailable), provider.session():
         case.fail("old history reopened after restoration")
+
+    # The receipt still matches after drain. Reject the phase before changing
+    # connectivity or refreshing runtime privileges.
+    current = case.bound_namespace(admission)
+    case.assertEqual(current.drain(), stamp)
+    with patch(first_effect) as effect:
+        with case.assertRaises(NamespaceAdmissionError):
+            restoration.finish_restoration(transition, admission)
+        effect.assert_not_called()
+    case.assertEqual(current.inspect(), (stamp, "draining"))
+
+    # The receipt is also stale after general admission resumes in the next generation.
+    resumed = current.resume_after_drain()
+    case.assertEqual(resumed, replace(stamp, generation=stamp.generation + 1))
+    with patch(first_effect) as effect:
+        with case.assertRaises(NamespaceAdmissionError):
+            restoration.finish_restoration(transition, admission)
+        effect.assert_not_called()
+    case.assertEqual(current.inspect(), (resumed, "ready"))
 
 
 def require_service_thread_handoff(case):

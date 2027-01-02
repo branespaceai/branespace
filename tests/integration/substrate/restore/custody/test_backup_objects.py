@@ -41,6 +41,41 @@ class BackupObjectsTests(unittest.TestCase):
             )
         )
 
+    def test_archive_past_page_one_hundred_verifies_every_reference(self):
+        roster = tuple(
+            (f"00000000-0000-0000-0000-{n:012d}", self.shared.value) for n in range(10_001)
+        )
+        manifest = objects.capture_objects(self.home, self.archive, roster)
+        self.assertEqual(len(manifest.page_digests), 101)
+        self.assertEqual(objects.inspect_object_roster(self.archive, manifest), roster)
+        self.assertEqual(
+            objects.verify_objects(self.archive, manifest), (1, len(b"shared content address"))
+        )
+
+        def assert_rejected():
+            with self.assertRaises(CoreStorageUnavailable):
+                objects.verify_objects(self.archive, manifest)
+            with self.assertRaises(CoreStorageUnavailable):
+                objects.restore_objects(self.target, self.archive, manifest, excluded_resources=())
+            self.assertFalse(self.destination.exists(self.shared))
+
+        page = self.archive / "objects-000100.json"
+        original = page.read_bytes()
+        with self.subTest("corrupt_tail"):
+            page.write_bytes(b"[]")
+            assert_rejected()
+        with self.subTest("missing_tail"):
+            page.unlink()
+            assert_rejected()
+        with self.subTest("truncated_zip"):
+            page.write_bytes(original)
+            page.chmod(0o600)
+            self.assertEqual(objects.inspect_object_roster(self.archive, manifest), roster)
+            path = self.archive / "objects.zip"
+            with path.open("r+b") as stream:
+                stream.truncate(path.stat().st_size - 1)
+            assert_rejected()
+
     def test_known_deletion_excludes_only_sole_reference_body_and_preserves_newer_objects(self):
         manifest = objects.capture_objects(self.home, self.archive, self.roster)
         newer = self.destination.put(b"newer retained local content").object_id

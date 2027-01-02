@@ -239,6 +239,127 @@ class HistoryAdmissionTests(unittest.TestCase):
             self.fail("Closed history admitted optional observation.")
         self.assertEqual(len(native.calls), 1)
 
+    def test_projection_operation_retains_exact_history_until_native_exit(self):
+        self.settle()
+        test, calls, request, acquired = self, [], object(), (object(), object(), object())
+
+        class Native:
+            @contextmanager
+            def projection_operation_session(self, value, *, readonly, expected_history):
+                test.assertIs(value, request)
+                test.assertIs(expected_history, test.binding.admission)
+                calls.append(readonly)
+                try:
+                    yield acquired
+                finally:
+                    with test.assertRaises(CoreStorageUnavailable):
+                        test.close_anchor()
+
+        provider = HistoryBoundStorage(self.binding, Native())
+        with provider.projection_operation_session(request, readonly=True) as result:
+            self.assertIs(result, acquired)
+            with self.assertRaises(CoreStorageUnavailable):
+                self.close_anchor()
+        with provider.projection_operation_session(
+            request, expected_history=self.binding.admission
+        ) as result:
+            self.assertIs(result, acquired)
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            provider.projection_operation_session(request, expected_history=object()),
+        ):
+            self.fail("A different history reached the native operation.")
+        self.close_anchor()
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            provider.projection_operation_session(request),
+        ):
+            self.fail("A closed history reached the native operation.")
+        self.assertEqual(calls, [True, False])
+
+    def test_projection_operation_external_cleanup_withholds_success(self):
+        from unittest.mock import patch
+
+        from branespace.app.runtime.storage import managed_history
+        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+        self.settle()
+        admission, calls = managed_history.admitted_history, []
+
+        @contextmanager
+        def failed_cleanup(binding):
+            with admission(binding):
+                yield
+            raise RuntimeError("External cleanup failed")
+
+        class Native:
+            @contextmanager
+            def projection_operation_session(self, request, *, readonly, expected_history):
+                yield object(), object(), object()
+                calls.append(readonly)
+
+        provider = HistoryBoundStorage(self.binding, Native())
+        with patch.object(managed_history, "admitted_history", failed_cleanup):
+            with (
+                self.assertRaises(TransactionOutcomeUnknownError),
+                provider.projection_operation_session(object()),
+            ):
+                pass
+            with (
+                self.assertRaisesRegex(RuntimeError, "External cleanup failed"),
+                provider.projection_operation_session(object(), readonly=True),
+            ):
+                pass
+            with (
+                self.assertRaisesRegex(ValueError, "Body failed"),
+                provider.projection_operation_session(object()),
+            ):
+                raise ValueError("Body failed")
+        self.assertEqual(calls, [False, True])
+
+    def test_projection_operation_preserves_uncertainty_during_external_close(self):
+        from unittest.mock import patch
+
+        from branespace.app.runtime.storage import managed_history
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionCommitOutcomeUnknownError,
+            TransactionCommittedCleanupError,
+            TransactionOutcomeUnknownError,
+        )
+
+        self.settle()
+        admission = managed_history.admitted_history
+
+        @contextmanager
+        def failed_cleanup(binding):
+            with admission(binding):
+                try:
+                    yield
+                finally:
+                    raise OSError("External cleanup failed")
+
+        class Native:
+            @contextmanager
+            def projection_operation_session(self, failure, **kwargs):
+                yield object(), object(), object()
+                raise failure
+
+        provider = HistoryBoundStorage(self.binding, Native())
+        with patch.object(managed_history, "admitted_history", failed_cleanup):
+            for failure in (
+                TransactionCommitOutcomeUnknownError(),
+                TransactionCommittedCleanupError(),
+            ):
+                with (
+                    self.assertRaises(TransactionOutcomeUnknownError) as caught,
+                    provider.projection_operation_session(failure),
+                ):
+                    pass
+                if isinstance(failure, TransactionOutcomeUnknownError):
+                    self.assertIs(caught.exception, failure)
+                else:
+                    self.assertIs(caught.exception.__cause__, failure)
+
     def test_projection_query_retains_history_through_native_cleanup_and_failure(self):
         self.settle()
         test, calls = self, []

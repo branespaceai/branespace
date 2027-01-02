@@ -681,12 +681,11 @@ finally:
         original = read_bindings(original_home)[1]
         self.home = self.root / "other-home"
         self.cli("init", expected=1)
-        staged, current = read_bindings(self.home)
-        self.assertIsNotNone(staged)
-        self.assertIsNone(current)
-        self.assertNotEqual(staged.identity, original.identity)
+        # A fresh claimant must fail the empty-target probe before staging.
+        self.assertEqual(read_bindings(self.home), (None, None))
         self.home = original_home
         self.cli("init")
+        self.assertEqual(read_bindings(self.home)[1], original)
 
     def test_retained_provider_and_cursor_reader_deny_a_new_artifact_revision(self):
         from branespace.data_layer.postgresql.agents.composition.provider import (

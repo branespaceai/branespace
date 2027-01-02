@@ -8,6 +8,16 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.infrastructure.core_storage import StorageSetupProbeFailure
+
+
+def setup_failure_message(error):
+    code = getattr(error, "code", None) if type(error) is StorageSetupProbeFailure else None
+    if type(code) is str and code == "postgresql_version_unsupported":
+        return "Branespace requires PostgreSQL 17. Check the target server version."
+    if type(code) is str and code == "oracle_version_unsupported":
+        return "Branespace requires Oracle Database major version 23 (23ai or 26ai). Check the target server version."
+    return "Check the selected database and account prerequisites before continuing."
 
 
 def conversation_storage(selected):
@@ -51,6 +61,9 @@ def dispatch_with_storage(args, *, dispatch, selector, activation_handler):
             selector=selector,
             activation_handler=activation_handler,
         )
+    except StorageSetupProbeFailure as error:
+        print(setup_failure_message(error), file=sys.stderr)
+        return 1
     except CoreStorageUnavailable as error:
         print(f"Branespace storage recovery required: {error}", file=sys.stderr)
         return 1

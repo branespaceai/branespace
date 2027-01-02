@@ -1,6 +1,7 @@
 """Personal SQL Server recovery through the host coordinator and native database media."""
 
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -35,9 +36,14 @@ from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 )
 class SQLServerPersonalRestoreTests(unittest.TestCase):
     setUp = fixture.SQLServerPersonalBackupTests.setUp
-    select = fixture.SQLServerPersonalBackupTests.select
     create = fixture.SQLServerPersonalBackupTests.create
     artifact = fixture.PhysicalArtifactBackupContract.artifact
+
+    def select(self):
+        # Register after native setup so connections close before database teardown.
+        if not hasattr(self, "selections"):
+            self.selections = self.enterContext(ExitStack())
+        return self.selections.enter_context(select_core_storage(self.home, vault=self.vault))
 
     def later_message(self):
         self.selected = self.select()
@@ -50,6 +56,8 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
         )
 
     def prepare(self):
+        # Even an idle runtime connection prevents SQL Server's exclusive RESTORE.
+        self.selections.close()
         return prepare_personal_restore(
             home=self.home,
             backup_directory=self.directory,
@@ -96,7 +104,7 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
         objects.delete(ObjectId(artifact.content_object_id))
         finished = self.apply(record)
         self.assertEqual(finished.phase, "settled")
-        selected = select_core_storage(self.home, vault=self.vault)
+        selected = self.select()
         self.assertEqual(selected.binding.identity, backup.revision.identity)
         with (
             selected.conversation_storage().session(readonly=True) as session,
@@ -130,7 +138,7 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
         backup = self.create()
         candidate = replace(admitted_provider(engine="sqlserver"), artifact_digest="4" * 64)
 
-        def provider(*, engine):
+        def provider(*, engine, fresh=False):
             self.assertEqual(engine, "sqlserver")
             return candidate
 
@@ -710,7 +718,7 @@ class SQLServerSchemaRecoveryTests(unittest.TestCase):
             self.enterContext(patch.object(module, "load_migrations", return_value=target))
         candidate = replace(admitted_provider(engine="sqlserver"), artifact_digest="4" * 64)
 
-        def provider(*, engine):
+        def provider(*, engine, fresh=False):
             self.assertEqual(engine, "sqlserver")
             return candidate
 

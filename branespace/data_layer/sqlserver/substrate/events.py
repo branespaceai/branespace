@@ -141,10 +141,14 @@ class SQLServerEventStore(ObservedEventCommands):
             # The INSTEAD OF INSERT trigger assigns the canonical sequence;
             # OUTPUT INSERTED would expose its provisional zero instead. Read
             # the trigger's actual row in the same native batch/round trip.
+            # Style 126 omits .000 at whole seconds. Keep the native UTC
+            # clock and millisecond rounding, including all three digits.
             record = row(
                 self._connection,
-                "INSERT INTO events (id, event_type, actor_id, source, payload_json) VALUES "
-                "(%(id)s, %(event_type)s, %(actor_id)s, %(source)s, %(payload_json)s); "
+                "INSERT INTO events (id, event_type, actor_id, source, payload_json, created_at) "
+                "VALUES (%(id)s, %(event_type)s, %(actor_id)s, %(source)s, %(payload_json)s, "
+                "REPLACE(CONVERT(nchar(23),CAST(SYSUTCDATETIME() AS datetime2(3)),121), "
+                "N' ',N'T')+N'Z'); "
                 "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at "
                 "FROM events WHERE id = %(id)s",
                 {

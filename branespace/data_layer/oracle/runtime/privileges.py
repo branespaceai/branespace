@@ -7,6 +7,7 @@ from branespace.data_layer.oracle.database.connection import (
     OracleCleanupReceipt,
     OracleDestination,
     open_connection,
+    require_server_version,
 )
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -129,6 +130,7 @@ def probe_initialization_credentials(operator, runtime, *, inspect_native_index=
     with open_connection(
         operator, namespace_required=False, cleanup_receipt=operator_cleanup
     ) as connection:
+        require_server_version(connection)
         if rows(connection, "SELECT object_name FROM user_objects FETCH FIRST 1 ROW ONLY"):
             raise StorageSetupProbeFailure("namespace_not_empty")
         require_maintenance_privileges(connection, runtime)
@@ -161,6 +163,7 @@ def probe_initialization_credentials(operator, runtime, *, inspect_native_index=
     with open_connection(
         runtime, namespace_required=False, cleanup_receipt=runtime_cleanup
     ) as connection:
+        require_server_version(connection)
         require_runtime_privileges(connection, runtime)
     if runtime_cleanup is not None and runtime_cleanup.confirmed is not True:
         raise CoreStorageUnavailable("Oracle setup connection cleanup is unconfirmed.")

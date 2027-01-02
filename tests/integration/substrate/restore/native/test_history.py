@@ -6,9 +6,11 @@ import unittest
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
+from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 from tests.integration.substrate.restore.contracts.sessions import HistorySessionContract
 from tests.integration.substrate.restore.native import fixture
 
@@ -735,8 +737,6 @@ class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRe
                 session.require_participants(scope)
 
     def test_restore_excludes_live_owner_and_admitted_operator(self):
-        from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
-
         history = self.enroll()
         namespace = self.bound_namespace(history)
         service = namespace.start_service()
@@ -848,8 +848,6 @@ class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRe
             self.fail("missing canonical receipt index was treated as initial")
 
     def test_first_backup_enrollment_requires_drained_owner_exclusion(self):
-        from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
-
         initial = self.namespace.inspect()[0]
         with self.assertRaises(NamespaceAdmissionError):
             self.namespace.enroll_anchor(self.enrollment, departed=initial)
@@ -859,8 +857,6 @@ class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRe
         self.assertEqual(self.bound_namespace(history).inspect()[1], "draining")
 
     def test_retained_operator_permit_excludes_restore_after_owner_disconnect(self):
-        from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
-
         history = self.enroll()
         namespace = self.bound_namespace(history)
         operator = namespace.operator_admission()
@@ -879,8 +875,6 @@ class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRe
             pass
 
     def test_acknowledgement_loss_reconciles_same_publication_without_new_history(self):
-        from unittest.mock import patch
-
         from branespace.data_layer.postgresql.database.connection import open_connection
         from branespace.data_layer.postgresql.runtime.history import inspect_current_history
         from branespace.kernel.ports.substrate.transactions import (
@@ -906,8 +900,6 @@ class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRe
                 lease.transaction() as (_session, scope),
             ):
                 lease.publish_history(transition, scope=scope)
-            from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
-
             with self.assertRaises(NamespaceAdmissionError):
                 lease.inspect_history()
         with open_connection(self.operator) as connection:
@@ -926,11 +918,6 @@ class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRe
             self.assertEqual(rows, 1)
 
     def test_explicit_finish_requires_exact_receipt_and_only_then_opens_ready(self):
-        from dataclasses import replace
-
-        from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
-        from tests.integration.substrate.restore.native.fixture import digest
-
         history = self.enroll()
         namespace = self.bound_namespace(history)
         departed = namespace.drain()
@@ -942,7 +929,7 @@ class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRe
             current = lease.publish_history(transition, scope=scope)
         with self.assertRaises(NamespaceAdmissionError):
             namespace.finish_restoration(
-                replace(transition, intent_digest=digest("other")), current
+                replace(transition, intent_digest=fixture.digest("other")), current
             )
         self.assertEqual(self.bound_namespace(current).inspect()[1], "recovery")
         stamp = namespace.finish_restoration(transition, current)
@@ -950,6 +937,14 @@ class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRe
         self.assertEqual(namespace.finish_restoration(transition, current), stamp)
         service = self.bound_namespace(current).start_service()
         service.close()
+        self.assertGreater(service.stamp.generation, stamp.generation)
+        # A later service generation makes this exact restore receipt stale.
+        with patch(
+            "branespace.data_layer.postgresql.runtime.namespace._grant_runtime_access"
+        ) as grant:
+            with self.assertRaises(NamespaceAdmissionError):
+                namespace.finish_restoration(transition, current)
+            grant.assert_not_called()
 
     def test_explicit_resume_after_backup_drain_is_new_generation_then_exact_noop(self):
         history = self.enroll()
@@ -975,8 +970,6 @@ class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRe
             )
 
     def test_explicit_resume_cannot_take_live_owner_or_recover_unsettled_namespace(self):
-        from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
-
         history = self.enroll()
         namespace = self.bound_namespace(history)
         service = namespace.start_service()

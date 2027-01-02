@@ -40,6 +40,8 @@ from branespace.kernel.ports.infrastructure.core_storage import (
     CoreStorageContext,
     CoreStorageFactory,
     CoreStorageServices,
+    StorageSetupNativeIndexFact,
+    StorageSetupProbeFailure,
 )
 from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
@@ -426,6 +428,24 @@ def capture_native_statistics_repository(home: Path):
         close_selected_storage(services, error=sys.exception())
 
 
+def probe_new_storage(services):
+    """Admit only closed, content-free facts from a read-only setup probe."""
+    try:
+        result = services.probe_initialization()
+        if result is None:
+            return None
+        if type(result) is StorageSetupNativeIndexFact:
+            result.__post_init__()
+            return result
+    except StorageSetupProbeFailure as failure:
+        if type(failure) is StorageSetupProbeFailure:
+            # Reconstruct the allowlisted diagnostic. Never propagate native text.
+            raise StorageSetupProbeFailure(getattr(failure, "code", None)) from None
+    except Exception:
+        pass
+    raise CoreStorageUnavailable("Database prerequisites could not be confirmed.")
+
+
 def initialize_selected_core(
     home: Path,
     *,
@@ -565,9 +585,15 @@ def _initialize_admitted_core(
         )
         # A factory validates its own closed non-secret destination schema before
         # the host persists coordinates. Composition cannot open a DB or read credentials.
-        _selected_provider(candidate, home).compose(
-            home, candidate, vault, destination_bytes=destination
-        ).close()
+        with owned_storage_services(
+            _selected_provider(candidate, home).compose(
+                home, candidate, vault, destination_bytes=destination
+            )
+        ) as services:
+            # Fresh headless setup has no preceding interactive probe. Never
+            # require an empty target when settling a retained initialization.
+            if expected_binding is None and destination is not None:
+                probe_new_storage(services)
         if destination is not None:
             publish_destination(home, destination)
         staged = publish_binding(home, candidate)

@@ -35,6 +35,10 @@ class ManagedHttpsResponseLimitExceeded(ManagedHttpsError):
     """The owned worker rejected response bytes or headers at its fixed bound."""
 
 
+class ManagedHttpsUpdateEncodingRejected(ManagedHttpsError):
+    """The update worker received a response with an unsupported content encoding."""
+
+
 class BoundedHttpsTransport(httpx2.BaseTransport):
     """One bounded child per request, including blocking platform DNS resolution.
 
@@ -104,6 +108,11 @@ class BoundedHttpsTransport(httpx2.BaseTransport):
                 )
             if process.returncode != 0 or time.monotonic() >= deadline:
                 raise ManagedHttpsError("Managed HTTPS request did not complete.")
+            if (
+                self._profile == "application_updates"
+                and output == issuer_worker.UPDATE_ENCODING_REJECTED
+            ):
+                raise ManagedHttpsUpdateEncodingRejected("Unsupported update response encoding.")
             if not output or len(output) > self._limits.response_envelope:
                 raise ManagedHttpsError("Managed HTTPS response is invalid.")
             response = self._decode_response(output)

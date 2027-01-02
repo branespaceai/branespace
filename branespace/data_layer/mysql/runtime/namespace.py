@@ -477,7 +477,9 @@ class MySQLManagedNamespace(_RuntimeNamespace):
             transactions = MySQLUnitOfWork(connection)
             self._require_current_core(connection, transactions=transactions)
             reader = MySQLHistoryReader(connection, transactions)
-            reader.require_current(admission)
+            with transactions.coherent_read():
+                reader.require_current(admission)
+                self._require_restore_stamp(connection, stamp, {"ready", "recovery"})
             require_catalog(connection, runtime=self._runtime)
             # MySQL replacement preserves objects and their owner. Privileges
             # are nevertheless restored from this deployment's trusted binding.

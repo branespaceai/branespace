@@ -30,6 +30,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 MAX_BODY_BYTES = 49_152
 MAX_HANDOFF_BYTES = 4096
 _SQLSERVER_DIAGNOSTICS = 'application/json; profile="branespace.storage-setup.sqlserver.v1"'
+_STORAGE_DIAGNOSTICS = 'application/json; profile="branespace.storage-setup.diagnostics.v2"'
 _INVALID = object()
 router = APIRouter(prefix="/api/v1/storage-setup", tags=["storage-setup"])
 
@@ -135,10 +136,15 @@ def _snapshot(value, authority: StorageSetupAuthority, request: Request) -> JSON
     if result is _INVALID or result.generation_id != authority.generation_id:
         return _error("setup_unavailable", 503)
     payload = result.model_dump(mode="json", by_alias=True)
-    if result.operation.error_code in {
-        "sqlserver_version_unsupported",
-        "sqlserver_snapshot_isolation_required",
-    } and request.headers.getlist("accept") != [_SQLSERVER_DIAGNOSTICS]:
+    accept = request.headers.getlist("accept")
+    code = result.operation.error_code
+    if accept != [_STORAGE_DIAGNOSTICS] and (
+        code in {"postgresql_version_unsupported", "oracle_version_unsupported"}
+        or (
+            code in {"sqlserver_version_unsupported", "sqlserver_snapshot_isolation_required"}
+            and accept != [_SQLSERVER_DIAGNOSTICS]
+        )
+    ):
         payload["operation"]["error_code"] = "target_unavailable"
     return _response(payload)
 

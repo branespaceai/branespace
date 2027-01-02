@@ -522,7 +522,11 @@ class PostgreSQLManagedNamespace(_RuntimeNamespace):
             self._require_current_core(connection)
             transactions = PostgreSQLUnitOfWork(connection)
             reader = PostgreSQLHistoryReader(connection, transactions)
-            reader.require_current(admission)
+            # Grant refresh commits independently. Check the exact generation
+            # with its receipt before dispatch and again inside the final writer.
+            with history_snapshot(connection):
+                reader.require_current(admission)
+                _require_restoration_phase(connection, stamp)
             owners = connection.execute(
                 "SELECT n.nspowner = (SELECT oid FROM pg_roles WHERE rolname=current_user) "
                 "AND NOT EXISTS(SELECT 1 FROM pg_class c WHERE c.relnamespace=n.oid "
@@ -540,21 +544,8 @@ class PostgreSQLManagedNamespace(_RuntimeNamespace):
             _grant_runtime_access(connection, self._runtime)
             with transactions.transaction() as scope:
                 reader.require_current(admission, scope=scope)
-                row = connection.execute(
-                    "SELECT * FROM managed_namespace_history ORDER BY revision DESC LIMIT 1"
-                ).fetchone()
-                if row is None or (
-                    row["store_id"],
-                    row["history_id"],
-                    row["generation"],
-                    row["schema_checksum"],
-                ) != (stamp.store_id, stamp.history_id, stamp.generation, SCHEMA_CHECKSUM):
-                    raise NamespaceAdmissionError("Restore finalization generation differs.")
-                if row["phase"] == "ready":
-                    return stamp
-                if row["phase"] != "recovery":
-                    raise NamespaceAdmissionError("Restore publication is not settled.")
-                self._append(connection, stamp, "ready")
+                if _require_restoration_phase(connection, stamp) == "recovery":
+                    self._append(connection, stamp, "ready")
                 return stamp
 
     def operator_admission(self) -> PostgreSQLManagedOperator:
@@ -579,6 +570,22 @@ class PostgreSQLManagedNamespace(_RuntimeNamespace):
 
 
 _PROTECTED_TABLES = (*CORE_PROTECTED_TABLES, "managed_namespace_history", "managed_migration_steps")
+
+
+def _require_restoration_phase(connection, stamp):
+    row = connection.execute(
+        "SELECT * FROM managed_namespace_history ORDER BY revision DESC LIMIT 1"
+    ).fetchone()
+    if row is None or (
+        row["store_id"],
+        row["history_id"],
+        row["generation"],
+        row["schema_checksum"],
+    ) != (stamp.store_id, stamp.history_id, stamp.generation, SCHEMA_CHECKSUM):
+        raise NamespaceAdmissionError("Restore finalization generation differs.")
+    if row["phase"] not in {"recovery", "ready"}:
+        raise NamespaceAdmissionError("Restore publication is not settled.")
+    return row["phase"]
 
 
 def _grant_runtime_access(connection, runtime):

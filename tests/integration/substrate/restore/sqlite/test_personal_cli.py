@@ -205,6 +205,63 @@ class PersonalBackupCLITests(unittest.TestCase):
             home=self.home, restore_id="fixture", native_tool_directory=directory
         )
 
+    def test_paged_object_budget_refuses_one_extra_link_before_publication(self):
+        from branespace.data_layer.common.runtime import objects as scan
+        from branespace.data_layer.sqlite.runtime import objects as sqlite
+
+        self.later_message()
+        errors = io.StringIO()
+        with (
+            patch.object(scan, "_RELATION_PAGE_SIZE", 1),
+            patch.object(sqlite, "MAX_OBJECT_REFERENCES", 2),
+        ):
+            personal.create_personal_backup(
+                home=self.home, directory=self.directory, admission_directory=self.external
+            )
+            self.later_message()
+            destination = self.root / "overflow"
+            with redirect_stderr(errors):
+                result = main(
+                    [
+                        "backup",
+                        "create",
+                        "--home",
+                        str(self.home),
+                        "--destination",
+                        str(destination),
+                    ]
+                )
+        self.assertEqual(result, 1)
+        self.assertIn("exceeds the backup capacity", errors.getvalue())
+        self.assertNotIn(str(self.home), errors.getvalue())
+        self.assertFalse((destination / "manifest.json").exists())
+        personal_restore.verify_personal_backup(home=self.home, backup_directory=self.directory)
+
+    def test_safety_copy_capacity_refusal_does_not_direct_to_a_missing_attempt(self):
+        from branespace.data_layer.sqlite.runtime import objects as sqlite
+
+        self.create()
+        self.later_message()
+        errors = io.StringIO()
+        with patch.object(sqlite, "MAX_OBJECT_REFERENCES", 1), redirect_stderr(errors):
+            result = main(
+                [
+                    "backup",
+                    "restore",
+                    "prepare",
+                    "--home",
+                    str(self.home),
+                    "--snapshot",
+                    str(self.directory),
+                    "--safety-directory",
+                    str(self.root / "safety"),
+                ]
+            )
+        self.assertEqual(result, 1)
+        self.assertIn("exceeds the backup capacity", errors.getvalue())
+        self.assertNotIn("saved attempt", errors.getvalue())
+        self.assertEqual(self.cli("restore", "inspect", "--home", self.home)["entries"], [])
+
     def test_provider_errors_do_not_expose_private_details(self):
         cases = (
             (personal, "create_personal_backup", ("create", "--destination", self.directory)),
@@ -230,6 +287,30 @@ class PersonalBackupCLITests(unittest.TestCase):
                 self.assertEqual(output.getvalue(), "")
                 self.assertNotIn("synthetic-private-detail", errors.getvalue())
                 self.assertNotIn("Traceback", errors.getvalue())
+                self.assertIn("--native-tool-directory", errors.getvalue())
+                self.assertIn("pg_dump and pg_restore 17.11", errors.getvalue())
+
+    def test_backup_help_identifies_first_use_and_strict_native_requirements(self):
+        for command in (
+            ["create"],
+            ["verify"],
+            ["restore", "prepare"],
+            ["restore", "apply"],
+            ["restore", "reconcile"],
+        ):
+            output = io.StringIO()
+            with (
+                self.subTest(command=command),
+                redirect_stdout(output),
+                self.assertRaises(SystemExit) as result,
+            ):
+                main(["backup", *command, "--help"])
+            self.assertEqual(result.exception.code, 0)
+            help_text = " ".join(output.getvalue().split())
+            self.assertIn("pg_dump and pg_restore 17.11", help_text)
+            self.assertIn("without packaging suffixes", help_text)
+            if command == ["create"]:
+                self.assertIn("outside the home and snapshot", help_text)
 
 
 @unittest.skipUnless(os.name in {"posix", "nt"}, "installed backup needs native control")
@@ -538,6 +619,7 @@ class InstalledBackupCLITests(unittest.TestCase):
             code, result, errors = self.cli()
         self.assertEqual(code, 1)
         self.assertIsNone(result)
+        self.assertIn("installed service may need attention", errors)
         self.assertNotIn("synthetic-private-provider-detail", errors)
         self.assertEqual((self.stops, self.starts), (1, 0))
         self.assertEqual(capture.call_count, 1)

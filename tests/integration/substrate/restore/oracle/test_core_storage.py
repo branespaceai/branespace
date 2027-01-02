@@ -374,7 +374,11 @@ class OracleNativeRecoveryTests(OracleRestoreFixture):
     def test_replacement_publishes_new_history_and_never_replays_newer_work(self):
         from branespace.data_layer.oracle.runtime.restoration import OracleManagedStorageRestoration
 
-        require_replacement_history(self, OracleManagedStorageRestoration)
+        require_replacement_history(
+            self,
+            OracleManagedStorageRestoration,
+            first_effect="branespace.data_layer.oracle.runtime.namespace.grant_runtime_access",
+        )
 
     def test_unknown_native_replacement_cannot_retry_or_reopen(self):
         from branespace.data_layer.oracle.runtime import archive

@@ -261,6 +261,39 @@ class PostgreSQLAuthorityStorageTests(AuthorityStorageContract, unittest.TestCas
         )
         super().setUp()
 
+    def test_scoped_inventory_uses_latest_event_for_each_exact_key(self):
+        service = self.service("scoped")
+        keys = [
+            SCOPED_KEY | {"authority_scope_schema_id": name}
+            for name in ("A.scope.v1", "a.scope.v1")
+        ]
+        first, second = [
+            service.grant(**key, authority_scope=SCOPE, actor_id="owner") for key in keys
+        ]
+        other = keys[0] | {"caller_plugin_id": "Fixture.agent"}
+        service.grant(**other, authority_scope=SCOPE, actor_id="owner")
+
+        def inventory(status=ScopedPermissionGrantStatus.ACTIVE, limit=2):
+            return self.session.scoped_grants.list_current_grants(**KEY, status=status, limit=limit)
+
+        self.assertEqual(inventory(), (first, second))
+        self.assertEqual(inventory(limit=1), (first,))
+        self.assertEqual(
+            self.session.scoped_grants.list_current_grants(
+                **KEY,
+                status=ScopedPermissionGrantStatus.ACTIVE,
+                limit=1,
+                authority_scope_schema_id=keys[1]["authority_scope_schema_id"],
+            ),
+            (second,),
+        )
+        revoked = service.revoke(**keys[0], actor_id="owner").record
+        self.assertEqual(inventory(), (second,))
+        self.assertEqual(inventory(ScopedPermissionGrantStatus.REVOKED), (revoked,))
+        again = service.grant(**keys[0], authority_scope=SCOPE, actor_id="owner")
+        self.assertEqual(inventory(), (again, second))
+        self.assertEqual(inventory(ScopedPermissionGrantStatus.REVOKED), ())
+
     def test_exact_store_identity_is_required(self):
         wrong = replace(self.provider, expected_store_id=str(uuid.uuid4()))
         with self.assertRaises(AuthorityStorageError), wrong.session():

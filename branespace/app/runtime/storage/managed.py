@@ -39,6 +39,8 @@ from .selection import (
     MANAGED_MODEL_PROFILE,
     admitted_provider,
     close_selected_storage,
+    owned_storage_services,
+    probe_new_storage,
 )
 
 
@@ -305,7 +307,11 @@ def initialize_managed_core_under_maintenance(
     credentials = (
         vault if isinstance(vault, BootCredentialResolver) else BootCredentialResolver(home, vault)
     )
-    compose_managed_setup(home, binding, destination, credentials).close()
+    with owned_storage_services(
+        compose_managed_setup(home, binding, destination, credentials)
+    ) as services:
+        if staged is None and expected_binding is None:
+            probe_new_storage(services)
     if publish_destination(home, destination) != digest:
         raise CoreStorageUnavailable("Managed destination changed during publication.")
     if staged is None:

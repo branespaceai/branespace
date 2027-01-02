@@ -1,8 +1,6 @@
 """SQLServer composition/history contracts and native same-deployment replacement."""
 
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -219,67 +217,6 @@ class SQLServerNativeRecoveryTests(SQLServerRestoreFixture):
                     execute(operator, "DROP VIEW unexpected_permission_view")
                 privileges.require_runtime_privileges(connection, self.runtime)
 
-    def test_corrupt_archive_fails_before_replacement_and_correct_archive_is_held_once(self):
-        from branespace.data_layer.sqlserver.runtime.archive import export_core, prepare_replacement
-
-        history, namespace, departed = self.prepare()
-        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "core.archive"
-        with (
-            namespace.capture(expected_history=history, departed=departed) as lease,
-            lease.snapshot() as snapshot,
-        ):
-            artifact = export_core(snapshot, path)
-        with namespace.restoration(expected_history=history, departed=departed) as lease:
-            require_held_archive(self, lease, path, artifact, prepare_replacement)
-        self.assertEqual(namespace.inspect()[1], "draining")
-
-    def test_replacement_publishes_new_history_and_never_replays_newer_work(self):
-        from branespace.data_layer.sqlserver.runtime.restoration import (
-            SQLServerManagedStorageRestoration,
-        )
-
-        require_replacement_history(self, SQLServerManagedStorageRestoration)
-
-    def test_unknown_native_replacement_cannot_retry_or_reopen(self):
-        from branespace.data_layer.sqlserver.runtime import archive
-
-        history, namespace, departed = self.prepare()
-        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "core.archive"
-        with (
-            namespace.capture(expected_history=history, departed=departed) as lease,
-            lease.snapshot() as snapshot,
-        ):
-            artifact = archive.export_core(snapshot, path)
-        with (
-            namespace.restoration(expected_history=history, departed=departed) as lease,
-            archive.prepare_replacement(
-                lease,
-                archive_path=path,
-                expected_archive_digest=artifact.archive_digest,
-                expected_fingerprint=artifact.fingerprint,
-            ) as prepared,
-        ):
-            execute_native = archive.execute
-            entered = False
-
-            def lose_first_acknowledgement(connection, statement, parameters=None):
-                nonlocal entered
-                if not entered:
-                    entered = True
-                    raise OSError("synthetic native acknowledgement loss")
-                return execute_native(connection, statement, parameters)
-
-            with (
-                patch.object(archive, "execute", side_effect=lose_first_acknowledgement),
-                self.assertRaises(archive.NativeRestoreOutcomeUnknown),
-            ):
-                prepared.replace()
-            with self.assertRaises((CoreStorageUnavailable, NamespaceAdmissionError)):
-                prepared.replace()
-        self.assertEqual(namespace.inspect()[1], "migrating")
-        with self.assertRaises(NamespaceAdmissionError):
-            namespace.start_service()
-
     def test_schema_drift_is_refused_without_adopting_a_new_profile(self):
         from branespace.data_layer.sqlserver.database.catalog import require_catalog
         from branespace.data_layer.sqlserver.database.connection import open_connection
@@ -291,43 +228,135 @@ class SQLServerNativeRecoveryTests(SQLServerRestoreFixture):
             with self.assertRaises(CoreStorageUnavailable):
                 require_catalog(connection)
 
-    def test_replacement_and_cleanup_failure_preserve_unknown_custody(self):
-        from branespace.data_layer.sqlserver.runtime import archive
+
+class SQLServerReplacementContract:
+    """Only run with the separately provisioned native recovery workspace."""
+
+    def test_corrupt_archive_fails_before_replacement_and_correct_archive_is_held_once(self):
+        from branespace.data_layer.sqlserver.runtime.archive import export_core, prepare_replacement
+        from tests.support.substrate.sqlserver import private_archive_directory
 
         history, namespace, departed = self.prepare()
-        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "core.archive"
+        path = private_archive_directory(self) / "core.archive"
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            artifact = export_core(snapshot, path)
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            require_held_archive(self, lease, path, artifact, prepare_replacement)
+        self.assertEqual(namespace.inspect()[1], "draining")
+
+    def test_replacement_publishes_new_history_and_never_replays_newer_work(self):
+        from dataclasses import replace
+
+        from branespace.data_layer.sqlserver.runtime.restoration import (
+            SQLServerManagedStorageRestoration,
+        )
+        from branespace.data_layer.sqlserver.transactions.ownership import (
+            SQLServerRuntimeConnections,
+        )
+
+        # A retained idle fixture session prevents SQL Server's exclusive restore.
+        runtime = SQLServerRuntimeConnections(self.runtime, retain=False)
+        self.addCleanup(runtime.close)
+        self.native = replace(self.native, connections=runtime)
+        require_replacement_history(
+            self,
+            SQLServerManagedStorageRestoration,
+            first_effect="branespace.data_layer.sqlserver.runtime.archive.finish_native_restoration",
+        )
+
+    def _interruption_archive(self, history, namespace, departed):
+        from branespace.data_layer.sqlserver.runtime import archive
+        from tests.support.substrate.sqlserver import private_archive_directory
+
+        path = private_archive_directory(self) / "core.archive"
         with (
             namespace.capture(expected_history=history, departed=departed) as lease,
             lease.snapshot() as snapshot,
         ):
             artifact = archive.export_core(snapshot, path)
+        return dict(
+            archive_path=path,
+            expected_archive_digest=artifact.archive_digest,
+            expected_fingerprint=artifact.fingerprint,
+        )
+
+    def test_unknown_native_replacement_cannot_retry_or_reopen(self):
+        from branespace.data_layer.sqlserver.runtime import archive
+
+        history, namespace, departed = self.prepare()
+        source = self._interruption_archive(history, namespace, departed)
+        command = archive._command
+        switched = []
+
+        def lose_switch_acknowledgement(connection, statement, *, deadline):
+            self.assertEqual(statement, "USE master")
+            command(connection, statement, deadline=deadline)
+            switched.append(True)
+            raise OSError("synthetic switch acknowledgement loss")
+
+        with (
+            namespace.restoration(expected_history=history, departed=departed) as lease,
+            archive.prepare_replacement(lease, **source) as prepared,
+            patch.object(archive, "_command", side_effect=lose_switch_acknowledgement) as dispatch,
+        ):
+            with self.assertRaises(archive.NativeRestoreOutcomeUnknown):
+                prepared.replace()
+            self.assertTrue(lease._unknown)
+            with self.assertRaises(NamespaceAdmissionError):
+                prepared.replace()
+            dispatch.assert_called_once()
+            self.assertEqual(switched, [True])
+        self.assertEqual(namespace.inspect(), (departed, "migrating"))
+        with self.assertRaises(NamespaceAdmissionError):
+            namespace.start_service()
+
+    def test_replacement_and_cleanup_failure_preserve_unknown_custody(self):
+        from functools import partial
+        from unittest.mock import ANY
+
+        from branespace.data_layer.sqlserver.runtime import archive
+        from branespace.data_layer.sqlserver.runtime import namespace as owner
+
+        history, namespace, departed = self.prepare()
+        source = self._interruption_archive(history, namespace, departed)
+        confirmations = []
+
+        # open_connection records True only after native.close() returns.
+        class LostCloseReceipt:
+            def record(self, value):
+                confirmations.append(value)
+                if value:
+                    raise OSError("synthetic close acknowledgement loss")
+
+            confirmed = property(fset=record)
+
         with (
             self.assertRaises(archive.NativeRestoreOutcomeUnknown) as raised,
+            patch.object(
+                owner,
+                "open_connection",
+                partial(owner.open_connection, cleanup_receipt=LostCloseReceipt()),
+            ),
             namespace.restoration(expected_history=history, departed=departed) as lease,
-            archive.prepare_replacement(
-                lease,
-                archive_path=path,
-                expected_archive_digest=artifact.archive_digest,
-                expected_fingerprint=artifact.fingerprint,
-            ) as prepared,
+            archive.prepare_replacement(lease, **source) as prepared,
+            patch.object(
+                archive, "_command", side_effect=OSError("synthetic dispatch loss")
+            ) as dispatch,
         ):
-            close_native = lease._connection.close
-
-            def lose_close_acknowledgement():
-                close_native()
-                raise OSError("synthetic close acknowledgement loss")
-
-            with (
-                patch.object(archive, "execute", side_effect=OSError("synthetic dispatch loss")),
-                patch.object(lease._connection, "close", side_effect=lose_close_acknowledgement),
-            ):
-                prepared.replace()
+            prepared.replace()
+        dispatch.assert_called_once_with(lease._connection, "USE master", deadline=ANY)
         self.assertTrue(lease._unknown)
-        self.assertTrue(any("cleanup" in note for note in raised.exception.__notes__))
+        self.assertEqual(confirmations, [False, True])
+        self.assertIn(
+            "SQL Server connection cleanup could not be confirmed.", raised.exception.__notes__
+        )
         with self.assertRaises(NamespaceAdmissionError):
             namespace.start_service()
         current = self.bound_namespace(history)
-        self.assertEqual(current.inspect()[1], "migrating")
+        self.assertEqual(current.inspect(), (departed, "migrating"))
         with self.assertRaises(NamespaceAdmissionError):
             current.start_service()
 

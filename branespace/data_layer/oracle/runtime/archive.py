@@ -151,11 +151,20 @@ class _Pump:
     def exists(self, filename):
         self.check()
         with self.connection.cursor() as cursor:
-            return (
-                cursor.execute("SELECT BFILENAME(:1,:2) FROM dual", [self.directory, filename])
-                .fetchone()[0]
-                .fileexists()
-            )
+            # Read the server's 0/1 result directly. The pinned driver's BFILE
+            # fileexists() drops it, masking occupied files and skipping cleanup.
+            result = cursor.execute(
+                "SELECT DBMS_LOB.FILEEXISTS(BFILENAME(:1,:2)) FROM dual",
+                [self.directory, filename],
+            ).fetchone()
+            if (
+                type(result) is not tuple
+                or len(result) != 1
+                or type(result[0]) is not int
+                or result[0] not in (0, 1)
+            ):
+                raise CoreStorageUnavailable("Oracle staging file presence is unavailable.")
+            return result[0] == 1
 
     def remove(self, filename):
         if self.exists(filename):
@@ -457,12 +466,14 @@ def export_core(snapshot, archive_path):
     sequences = sequence_states(snapshot._connection)
     name = _job(fingerprint, "E")
     filename = name.lower() + ".dmp"
+    # Also fence any unresolved file left by the former safety export convention.
+    safety_file = name.lower() + "_safety.dmp"
     try:
         with (
             _archive(archive_path, create=True) as stream,
             _staging_pump(snapshot._owner, snapshot._deadline) as pump,
         ):
-            if pump.exists(filename):
+            if pump.exists(filename) or pump.exists(safety_file):
                 raise CoreStorageUnavailable("Oracle export requires prior-job inspection.")
             pump.run("EXPORT", name, filename)
             with zipfile.ZipFile(
@@ -645,7 +656,6 @@ def inspect_native_replacement(lease, fingerprint, deadline):
             # Native recompilation may have lost its acknowledgement after import
             # or identity-counter adjustment. It never replays data replacement.
             compile_recovered_schema(connection, pump.check)
-            pump.remove(name.lower() + ".dmp")
     except oracledb.Error as error:
         raise _unavailable(error) from None
 
@@ -655,6 +665,7 @@ class PreparedNativeReplacement:
         self._lease, self._archive, self._fingerprint = lease, archive, fingerprint
         self._catalog, self._current_catalog, self._metadata = catalog, current, metadata
         self._deadline, self._closed, self._used = deadline, False, False
+        self._confirmed = False
 
     def _require_open(self):
         self._lease._require_open()
@@ -721,18 +732,18 @@ class PreparedNativeReplacement:
                     restore_recovery_grants(
                         native, self._catalog, self._lease._namespace._runtime, self._require_open
                     )
-                # Data Pump recreates native vector/record DDL, triggers, grants,
-                # indexes and identities. Exact inspection completes view upkeep
-                # and file cleanup, including after a lost acknowledgement.
+                # Exact inspection completes view upkeep even after a lost acknowledgement.
             phase = "identity_counters"
             # Data Pump reconstructs identity counters from populated rows and
             # can lose reserved cached values. Retain their exact captured high
             # water marks, including gaps, as the existing recovery contract requires.
             restore_identity_counters(connection, self._metadata, self._require_open)
             phase = "fingerprint"
-            return self._lease.confirm_replacement(
+            result = self._lease.confirm_replacement(
                 self._fingerprint, timeout=max(1, min(300, int(self._deadline - time.monotonic())))
             )
+            self._confirmed = True
+            return result
         except BaseException as error:
             self._lease._unknown = True
             if not isinstance(error, Exception):
@@ -888,9 +899,9 @@ def prepare_replacement(
                 yield prepared
             finally:
                 prepared.close()
-                # A failed entered replacement may still be running on the
-                # server. Its file/job survive for exact later inspection.
-                if not prepared._used:
+                # Only this upload owns the file. A matching fingerprint during
+                # inspection is insufficient. Preserve an unconfirmed attempt.
+                if filename in pump.owned_files and (not prepared._used or prepared._confirmed):
                     with _native_connection(lease._namespace._operator) as connection:
                         _pump_for(lease, connection, time.monotonic() + 20).remove(filename)
     except oracledb.Error as error:

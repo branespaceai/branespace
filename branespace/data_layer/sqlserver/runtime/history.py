@@ -17,6 +17,7 @@ from branespace.data_layer.common.runtime.history import (
 from branespace.data_layer.common.transactions.admission import require_physical_schema
 from branespace.data_layer.common.transactions.admission_rows import decode_current_admission_rows
 from branespace.data_layer.common.transactions.phase import observed_current_history
+from branespace.data_layer.common.transactions.query_parts.skill_events import runtime_event_guard
 from branespace.data_layer.common.transactions.schema_current import COLUMNS as SCHEMA_COLUMNS
 from branespace.data_layer.common.transactions.schema_current import (
     compiled_manifest,
@@ -401,7 +402,7 @@ UNION ALL
 SELECT 'storage_runtime_changed' AS record_role, CAST('' AS nvarchar(512)) AS record_key, CASE WHEN EXISTS (SELECT
     1 FROM events
     WHERE sequence>%(storage_cursor_sequence)s AND (event_type IN ({runtime_types}) OR source IN
-    ({runtime_sources}))) THEN
+    ({runtime_sources})){runtime_filter}) THEN
     1 ELSE 0 END AS record_position"""
 _CURRENT_ADMISSION_COLUMNS = tuple(
     f"storage_sc.{name} AS storage_sc_{name}" for name in SCHEMA_COLUMNS
@@ -496,7 +497,11 @@ def current_admission_query_parts(*, expected_history=None, cursor=None):
         clauses[category] = ",".join("%(" + name + ")s" for name in names)
     return (
         (_CURRENT_ADMISSION_CTES,),
-        (_CURRENT_ADMISSION_KEYS.format(**clauses),),
+        (
+            _CURRENT_ADMISSION_KEYS.format(
+                runtime_filter=runtime_event_guard("sqlserver"), **clauses
+            ),
+        ),
         _CURRENT_ADMISSION_COLUMNS,
         (_CURRENT_ADMISSION_JOINS,),
         parameters,

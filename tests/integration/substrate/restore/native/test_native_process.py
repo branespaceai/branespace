@@ -100,7 +100,7 @@ class NativeProcessCustodyTests(unittest.TestCase):
             ]
             with patch.object(PostgreSQLTools, "_run", side_effect=versions):
                 self.tools().qualify(deadline=time.monotonic() + 5)
-        for suffix in (b"", b"\n\n", b"\r\nextra"):
+        for suffix in (b"", b"\n\n", b"\r\nextra", b" (Homebrew)\n", b" (Debian)\n"):
             with (
                 patch.object(
                     PostgreSQLTools,

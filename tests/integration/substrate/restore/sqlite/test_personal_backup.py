@@ -261,8 +261,11 @@ class SQLitePersonalBackupTests(unittest.TestCase):
         )
 
     def test_plugin_business_record_stays_in_native_database_archive(self):
+        from unittest.mock import patch
         from uuid import uuid4
 
+        from branespace.data_layer.common.domain_record_fields import backup_objects
+        from branespace.data_layer.sqlite.extensions.domain_records import backup
         from tests.integration.domain_records import test_domain_record_commands as fixture
         from tests.support.plugins.lifecycle import install_enable_activate_plugin
 
@@ -273,21 +276,28 @@ class SQLitePersonalBackupTests(unittest.TestCase):
             app_home=self.home,
             plugin_source_roots=(sources,),
         )
-        action = str(uuid4())
-        created = fixture.create_domain_record(
-            app_home=self.home,
-            plugin_source_roots=(sources,),
-            authority_scope="test:backup-record",
-            idempotency_key=action,
-            declaring_plugin_id=fixture.PLUGIN_ID,
-            record_type_id=fixture.RECORD_TYPE_ID,
-            declaration_digest=activated.declaration_digest,
-            action_id=action,
-            document={"title": "Retained record", "note": "Native fields"},
-        )
-        self.assertEqual(created.result_state, "created")
+        record_ids = []
+        for title in ("Retained record", "Next page"):
+            action = str(uuid4())
+            created = fixture.create_domain_record(
+                app_home=self.home,
+                plugin_source_roots=(sources,),
+                authority_scope="test:backup-record",
+                idempotency_key=action,
+                declaring_plugin_id=fixture.PLUGIN_ID,
+                record_type_id=fixture.RECORD_TYPE_ID,
+                declaration_digest=activated.declaration_digest,
+                action_id=action,
+                document={"title": title, "note": "Native fields"},
+            )
+            self.assertEqual(created.result_state, "created")
+            record_ids.append(created.record_id)
         sources.rename(self.root / "offline-plugin-sources")
-        manifest = self.create()
+        with (
+            patch.object(backup_objects, "_RECORD_EVENT_PAGE_SIZE", 1),
+            patch.object(backup, "_record_events", wraps=backup._record_events) as pages,
+        ):
+            manifest = self.create()
         self.verify_completion(manifest)
         self.assertEqual(manifest.objects.object_count, 0)
         self.assertTrue(
@@ -297,9 +307,14 @@ class SQLitePersonalBackupTests(unittest.TestCase):
             )
         )
         with closing(connect_readonly_database(self.directory / "core.dump")) as copied:
+            records = copied.execute("SELECT record_id FROM plugin_domain_record_current")
+            self.assertCountEqual([row[0] for row in records], record_ids)
+            sequences = copied.execute(
+                "SELECT sequence FROM events WHERE source='kernel.domain_records' ORDER BY sequence"
+            )
             self.assertEqual(
-                copied.execute("SELECT record_id FROM plugin_domain_record_current").fetchone()[0],
-                created.record_id,
+                [call.args[1:] for call in pages.call_args_list],
+                [(0, 1)] + [(row[0], 1) for row in sequences],
             )
 
     def test_repeated_backup_reuses_the_enrolled_history_and_records_new_head(self):
