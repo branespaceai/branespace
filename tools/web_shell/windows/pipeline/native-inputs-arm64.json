@@ -3,17 +3,17 @@
   "entries": {
     "Branespace.exe": {
       "bytes": 227064,
-      "sha256": "fd5871e6e036c2cb45d550b36652cbe1a41430d64f29f3977a137e794da6c4c4",
+      "sha256": "baa44a0b846a4123f39fd222a78e8215a2e2800f7fc37c8c3d54bada72ec04a8",
       "unsigned_sha256": "7e6c224448e7698b6f91f33ce899b9249d12914670781cbc51b972964d7e9f0b"
     },
     "BranespaceInstaller.exe": {
       "bytes": 316152,
-      "sha256": "4782b46a12cbb53b1ea66743770eb68e27eb7942a378ef4496b67ffb9be353bd",
-      "unsigned_sha256": "115fbb15651752e87cdfb14b39d4c7e17d203d4bcc4ae05030738dc5ebfdd553"
+      "sha256": "114875197e6f81a73a47f154d7c1fcf35ba6e047c02c7669fca2ddf9c8fb5081",
+      "unsigned_sha256": "cb452797519a10eeb3ccdc94a06356cf8513aa4b510a8cee6e5703be6bca6dfa"
     },
     "BranespaceService.exe": {
       "bytes": 160504,
-      "sha256": "433a8795208c2782c848b80872489656af6802cf40f5d0bd138e3159bf153f07",
+      "sha256": "c237a313a60f5a010c15717a731ea795c54752decd0d425dbad6c4caa6668827",
       "unsigned_sha256": "78af2cbc62dc9085179f75866894642867a00ef4ae4611c51d38cff0024e2d8f"
     }
   },
@@ -21,7 +21,7 @@
   "qualified": false,
   "schema": "branespace.windows_signed_entries.v1",
   "signer_sha256": "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af",
-  "source_revision": "336f2136c1da7ab75ade762117c0090843ea4db2",
+  "source_revision": "04351bbf0d08592c468b5e2fa28ff902cecda405",
   "sources_lf_sha256": {
     "arm64/native.patch": "968dea5407cac08215749b3a6564b983cd39fda58f9a351254b856a1dcbc7922",
     "arm64/native_sources.py": "30b8a7820f547ffcec704291d9c398ef456c5e8af004aaae76fb8d73e783e31d",
@@ -59,7 +59,7 @@
     "launchers/Branespace.ico": "69d6b2c38af722b12c1362b84b5e7d5f73d0e23cf88ebc2a8f33529cc4d8fe1b",
     "launchers/Branespace.manifest": "b40db0ee45e89dd7f19ee18eb08d05c507678ab7fc15c4ccce02e2a62f60f018",
     "launchers/Branespace.rc": "9c047baec9942c62e2a86bc85633462791007b5cc26ac933a3417b0d3c7b9dbf",
-    "launchers/BranespaceInstaller.c": "070aaaa8ad819c2f7c0cf92f8dacd3125313701c23f40744a37a6819500a825b",
+    "launchers/BranespaceInstaller.c": "5c4fc18d233163b87262244cdb27a53235e8cfdc39005952f39e04fff08d73b3",
     "launchers/BranespaceInstaller.manifest": "c52fdfbd9afc394cbff79d95a0f2c0312dc5d82e97b0bcaf6a57498dd1ca4933",
     "launchers/BranespaceInstaller.rc": "8bbb9fda8d7ffd98f35ddb06c59b4d3409cfde8e8fea4b074ac227c8750b6697",
     "launchers/BranespaceService.c": "e700ab1838b8f2ce8aad2ec5f4a7a2df18a205ab9ff09eeff3129f8a719071b3",
