@@ -111,6 +111,22 @@ export function createAgenticModule(
         corpusMonitored: typeof bindings.subscribeSpatialCandidateCorpusInvalidation === "function",
       });
       const spatialNeighborhoodQueryLane = new SpatialNeighborhoodQueryLane();
+      const authorityListeners = new Set<() => void>();
+      // Another window can change permissions without notifying this runtime.
+      const attention = new AbortController();
+      let away = document.visibilityState === "hidden" || !document.hasFocus();
+      const returned = (focused: boolean) => {
+        if (!away || document.visibilityState === "hidden") return;
+        // A visible background window can still need another check on focus.
+        away = !focused;
+        for (const refresh of authorityListeners) refresh();
+      };
+      window.addEventListener("blur", () => { away = true; }, { signal: attention.signal });
+      window.addEventListener("focus", () => returned(true), { signal: attention.signal });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") away = true;
+        else returned(document.hasFocus());
+      }, { signal: attention.signal });
       const corpusSubscription =
         bindings.subscribeSpatialCandidateCorpusInvalidation?.((observation) =>
           spatialCandidateGeneration.observeCorpus(observation),
@@ -128,10 +144,13 @@ export function createAgenticModule(
             context,
             spatialCandidateGeneration,
             spatialNeighborhoodQueryLane,
+            authorityListeners,
           );
         },
         dispose() {
           disposed = true;
+          attention.abort();
+          authorityListeners.clear();
           corpusSubscription?.dispose();
           spatialCandidateGeneration.dispose();
         },
@@ -189,6 +208,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     readonly context: FrontendViewContext,
     private readonly spatialCandidateGeneration: SpatialCandidateGeneration,
     spatialNeighborhoodQueryLane: SpatialNeighborhoodQueryLane,
+    authorityListeners: Set<() => void>,
   ) {
     const viewState = requireAgenticViewState(context.view.state);
     this.#sessionId = viewState.sessionId;
@@ -202,8 +222,15 @@ class AgenticWorkspaceController implements FrontendViewController {
     const isActive = () => this.#active;
     const request = (deadlineMs: number) => this.#requests.request(deadlineMs);
     const onChange = () => this.updateCommandAvailability();
+    const refreshAuthority = () => this.#profiles.requestAuthorityRefresh();
     this.#profiles = new ProfileSelectionController({
       appDocument: this.#appDocument,
+      onAuthorityChanged: () => {
+        // Share only the invalidation. Each composer checks its own exact selection.
+        for (const refresh of authorityListeners) {
+          if (refresh !== refreshAuthority) refresh();
+        }
+      },
       operations: this.#operations, request, isActive,
       isRunning: () => this.#turns?.running === true || this.#routingTurn?.running === true,
       isUncertain: () => this.#turns?.uncertain === true || this.#routingTurn?.pending === true,
@@ -269,11 +296,14 @@ class AgenticWorkspaceController implements FrontendViewController {
       abortSignal: context.abortSignal, isActive, isDisposed,
       getSession, request,
       onChange: () => {
-        this.#recoveryNotice?.relatedReads.update("conversations", this.#neighborhood.problem === "unavailable" ? {
-          message: "Related conversations could not be checked.",
-          refreshing: this.#neighborhood.freshness === "refreshing",
-          retry: () => this.#neighborhood.invalidate(),
-        } : undefined);
+        this.#recoveryNotice?.relatedReads.update("conversations",
+          this.#neighborhood.problem === "unavailable" || this.#neighborhood.continuationDiscarded ? {
+            message: this.#neighborhood.continuationDiscarded
+              ? "This list is stale. Refresh to see the latest related conversations."
+              : "Related conversations could not be checked.",
+            refreshing: this.#neighborhood.freshness === "refreshing",
+            retry: () => this.#neighborhood.invalidate(),
+          } : undefined);
         this.#spatialSurface?.notify();
       },
     });
@@ -302,6 +332,8 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#sessionSummarySubscription = bindings.subscribeAgentSessionSummary?.(this.#sessionId, (summary) => this.#session.observeCatalogSessionSummary(summary));
     this.#coreConfigurationSubscription = bindings.subscribeCoreConfigurationInvalidation?.((preferred) => this.#profiles.requestRefresh(preferred));
     this.#semanticNavigationSubscription = bindings.subscribeSemanticNavigationTargets?.(context.view.id, (target) => this.#session.revealSemanticTarget(target));
+    authorityListeners.add(refreshAuthority);
+    this.#lifecycle.signal.addEventListener("abort", () => authorityListeners.delete(refreshAuthority), { once: true });
   }
 
 
@@ -478,6 +510,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         const files = Array.from(event.clipboardData?.files ?? []);
         if (files.length === 0) return;
         event.preventDefault();
+        if (this.#profiles.loading) return;
         void this.#artifacts.importFiles(files);
       },
       { signal: this.#lifecycle.signal },
@@ -769,15 +802,16 @@ class AgenticWorkspaceController implements FrontendViewController {
     const functionProfile = this.#profiles.selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY;
     if (functionProfile) elements.runDetails.hidden = !this.#profiles.toolProfiles?.requiresAttention;
     const profileReady = routing || this.#profiles.selectedConversationPreset() !== undefined || (functionProfile && this.#operations?.functionTools !== undefined);
-    const locked =
+    const draftLocked =
       this.#queue?.busy || this.#routingTurn?.running || (this.#routingTurn?.pending && !this.#queue?.available) ||
       this.#turns?.checkingControls ||
       this.#turns?.running ||
-      this.#profiles.loading ||
+      this.#profiles.selectingProfile ||
       this.#profiles.authorityChanging ||
       this.#artifacts.importing ||
       this.#turns?.cancelling ||
       (this.#turns?.uncertain ?? false);
+    const locked = draftLocked || this.#profiles.loading;
     const sessionActive = this.#session.selected?.summary.activeTurnId != null;
     const queueing = this.#queue?.available && (sessionActive || this.#routingTurn?.pending || this.#queue.hasWork || this.#queue.uncertain);
     const textProfileHasFiles = functionProfile &&
@@ -802,7 +836,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       if (action instanceof HTMLButtonElement) action.disabled = locked;
     }
     elements.goal.disabled =
-      locked || !authorityAvailable || !sessionsAvailable || !presetSelected || (sessionActive && !queueing);
+      draftLocked || !authorityAvailable || !sessionsAvailable || !presetSelected || (sessionActive && !queueing);
     elements.attachments.disabled =
       locked ||
       (functionProfile && this.#profiles.selectedProfile?.preset.executionProfile === TEXT_FUNCTION_TOOLS) ||
@@ -839,6 +873,11 @@ class AgenticWorkspaceController implements FrontendViewController {
       )) ||
       (sessionActive && !queueing) ||
       elements.goal.value.trim().length === 0;
+    const authorizationHint = this.#profiles.loading && !this.#profiles.selectingProfile
+      ? "Checking profile authorization…"
+      : this.#profiles.authority === undefined
+        ? "Check this profile’s authorization before sending"
+        : "Authorize this exact profile before sending";
     setUiTooltip(elements.run, !authorityAvailable || !sessionsAvailable
       ? "Trusted Shell session unavailable"
       : !presetSelected
@@ -850,7 +889,7 @@ class AgenticWorkspaceController implements FrontendViewController {
           : !profileReady || this.#profiles.selectedProfile?.availability === "unavailable" || this.#profiles.authorityProfileRepairRequired
             ? "Review this run profile in Settings → Profiles"
             : !(functionProfile ? canPrepareTools : authorityActive)
-              ? routing ? "Review routing access and destination Profiles" : functionProfile ? "Review this profile’s tool permissions" : "Authorize this exact profile before sending"
+              ? routing ? "Review routing access and destination Profiles" : functionProfile ? "Review this profile’s tool permissions" : authorizationHint
               : functionProfile && this.#profiles.selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length === 0
                 ? "This older file Profile needs an attachment. Edit and save it in Settings → Profiles to make files optional."
                 : textProfileHasFiles

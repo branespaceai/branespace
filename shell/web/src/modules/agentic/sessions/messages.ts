@@ -302,7 +302,7 @@ function renderLiveActivity(
   heading.append(turnState);
   const usage = turn.tokenUsage;
   let usageDetail: string | undefined;
-  if (usage !== undefined) {
+  if (usage !== undefined && (usage !== null || !active)) {
     const number = (value: number) => value.toLocaleString();
     const count = (value: number | null) => value === null ? "unreported" : number(value);
     const partial = usage !== null && usage.unreportedCalls > 0;
@@ -742,16 +742,18 @@ function assistantFallback(turn: AgentSessionTurn, activity?: FunctionToolActivi
     // durable reasons that may be generic or contain internal diagnostics.
     return MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_MESSAGE;
   }
+  const progress = turn.contextCompaction?.progress;
+  const contextLimit = progress?.phase === "failed" && progress.reason === "protected_context_exceeds_budget"
+    ? "The next model request exceeded this profile’s context limit. Check the activity for completed steps. " +
+      "Use a larger context window if memory allows, or choose a lighter profile."
+    : undefined;
   if (turn.state === "failed" && turn.reasonCode === "function_tool_run_failed" &&
       turn.reason === "The function-tool Run failed.") {
-    const progress = turn.contextCompaction?.progress;
     // Receipts describe individual attempts, not the cause of the terminal failure.
     if (activity?.approvalExpiry && progress?.phase !== "failed") {
       return `This request stopped before it finished. ${activity.approvalExpiry} Review tool activity before asking for any unfinished work.`;
     }
-    return progress?.phase === "failed" && progress.reason === "protected_context_exceeds_budget"
-      ? "The next model request exceeded this profile’s context limit. Check the activity for steps that already completed."
-      : "This request stopped before it finished. Check the activity for completed steps before trying again.";
+    return contextLimit ?? "This request stopped before it finished. Check the activity for completed steps before trying again.";
   }
   if (turn.state === "failed" && turn.providerFailureCode !== null) {
     return providerFailureMessage(turn);
@@ -761,7 +763,7 @@ function assistantFallback(turn: AgentSessionTurn, activity?: FunctionToolActivi
       "If the model couldn’t produce a valid next action, try a different model.";
   }
   if (turn.state === "failed" && turn.reasonCode === "model_inference_failed") {
-    return "The model request failed. Review any available run steps and check that the selected model is available before trying again.";
+    return contextLimit ?? "The model request failed. Review any available run steps and check that the selected model is available before trying again.";
   }
   if (turn.state === "failed" && turn.reasonCode === "bound_model_failed") {
     // A missing code means the linked provider terminal could not be proved or

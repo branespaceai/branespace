@@ -268,7 +268,10 @@ describe("Agentic workspace interaction boundary", () => {
     expect(surface.getSemanticNeighborhoodFreshness()).toBe("current");
   });
 
-  test("degrades and discards continuation authority when a cursor fails", async () => {
+  test.each([
+    new ApiClientError("semantic cursor expired", "http", 409),
+    new SpatialRelevanceIndexingPending(),
+  ])("offers a fresh read without replaying a discarded cursor after %s", async failure => {
     const durable = sessionWithTurn(
       emptySession(),
       completedSessionTurn(["Find related work."], completedSubmission()),
@@ -280,9 +283,8 @@ describe("Agentic workspace interaction boundary", () => {
       .mockResolvedValueOnce(
         pagedSemanticNeighborhood(SESSION_ID, 1, "a", "cursor-page-2", 0.9),
       )
-      .mockRejectedValueOnce(
-        new ApiClientError("semantic cursor expired", "http", 409),
-      );
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce(pagedSemanticNeighborhood(SESSION_ID, 1, "b", null, 0.8));
     const rendered = await renderAgentic({
       durableSession: durable,
       querySpatialSemanticNeighborhood: query,
@@ -292,6 +294,7 @@ describe("Agentic workspace interaction boundary", () => {
       () => surface.getSemanticNeighborhoodFreshness() === "current",
     );
 
+    vi.useFakeTimers();
     await expect(surface.loadMoreSemanticNeighborhood?.()).resolves.toBe(false);
 
     expect(surface.getSemanticNeighborhoodFreshness()).toBe("degraded");
@@ -302,8 +305,22 @@ describe("Agentic workspace interaction boundary", () => {
         ? retained.nextCursor
         : undefined,
     ).toBeNull();
-    await Promise.resolve();
+    expect(surface.getSemanticNeighborhoodProblem?.()).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(query).toHaveBeenCalledTimes(2);
+    const trigger = rendered.host.querySelector<HTMLButtonElement>(".related-read-status-button")!;
+    expect(trigger.hidden).toBe(false);
+    trigger.click();
+    const refresh = document.querySelector<HTMLButtonElement>(".related-read-status-details button")!;
+    expect(refresh.textContent).toBe("Refresh related conversations");
+    refresh.click();
+    expect(refresh.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(query.mock.calls[2]?.[0]).toMatchObject({ focusSessionId: SESSION_ID, pageSize: 24 });
+    expect(query.mock.calls[2]?.[0]).not.toHaveProperty("cursor");
+    expect(surface.getSemanticNeighborhoodFreshness()).toBe("current");
+    expect(trigger.hidden).toBe(true);
   });
 
   test("refetches active semantics from the bounded host corpus while a background view stays inactive", async () => {
@@ -654,6 +671,21 @@ describe("Agentic workspace interaction boundary", () => {
       expect(surface.getSemanticNeighborhoodFreshness()).toBe("unavailable");
       expect(surface.getSemanticNeighborhoodProblem?.()).toBe("unavailable");
     } finally { vi.useRealTimers(); }
+  });
+
+  test("mounts without a discarded-page notice when corpus observation is already unavailable", async () => {
+    const corpus = new SpatialCandidateCorpusMonitor();
+    corpus.markUnavailable();
+    const query = vi.fn().mockResolvedValue(semanticNeighborhood(SESSION_ID, 1));
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), completedSessionTurn(["Durable focus."], completedSubmission())),
+      querySpatialSemanticNeighborhood: query,
+      subscribeSpatialCandidateCorpusInvalidation: listener => corpus.subscribe(reason => listener(reason === "index_changed" ? "changed" : reason)),
+    });
+    expect(query).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLButtonElement>(".related-read-status-button")!.hidden).toBe(true);
+    corpus.observeRevision(1);
+    await waitFor(() => query.mock.calls.length === 1);
   });
 
   test("degrades immediately on corpus monitor loss and becomes current only after recovery query", async () => {

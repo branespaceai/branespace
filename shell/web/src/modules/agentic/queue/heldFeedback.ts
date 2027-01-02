@@ -9,6 +9,8 @@ export function heldFeedback(item: PendingInput): { label: string; explanation: 
   const routing = routerFailureFeedback(item.reason);
   if (routing) return routing;
   switch (item.reason) {
+    case "skill_reference_invalid": return { label: "Check skills",
+      explanation: "This prompt did not start a turn. Copy it to the composer and choose up to 16 available skills from the suggestions or remove the reference." };
     case "profile_preparation_storage_busy": return { label: "Storage busy",
       explanation: "The profile timed out waiting for database access before starting this turn. You can submit the prompt again." };
     case "routing_target_files_unsupported": return { label: "Text-only profile",

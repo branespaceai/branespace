@@ -5,6 +5,8 @@ import { completedSessionTurn, completedSubmission, functionToolSessionTurn, ses
 import type { AgenticModuleBindings } from "../workspace/module";
 import { deferred, queryButton, selectComposerProfile, waitForElement, waitFor } from "../interactionFixtures/browser.test.fixture";
 import { renderSessionMessage } from "./messages";
+import { parseTurn } from "../../../bridge/agents/agentSessionProjections";
+import { sessionTurnResponse } from "../../../bridge/agents/agenticClient.test.fixture";
 import type { AgentSessionTurn } from "../../../contracts/agents/agentic";
 import { functionToolOperations, CONVERSATION_TOOL_PROFILE } from "../../../../test-support/functionToolConversation";
 import { defaultSequentialCatalog, SEQUENTIAL_PRESET_ID } from "../interactionFixtures/profiles.test.fixture";
@@ -52,6 +54,29 @@ describe("Agentic workspace interaction boundary", () => {
     expect(render("failed", "protected_context_exceeds_budget")).toContain("next model request exceeded this profile’s context limit");
     expect(render("failed", "storage_busy")).toContain("This request stopped before it finished");
     expect(render("completed")).toContain("This request stopped before it finished");
+  });
+
+  test("shows context limit guidance only for this turn’s recorded model failure", () => {
+    const terminal = "2026-08-22T10:00:03Z";
+    const wire = { ...sessionTurnResponse(), state: "failed", updated_at: terminal, terminal_at: terminal,
+      reason_code: "model_inference_failed", reason: "private diagnostic: protected_context_exceeds_budget" };
+    const context = { timestamp: "2026-08-22T10:00:02Z",
+      progress: { operation_id: "context", phase: "failed", reason: "protected_context_exceeds_budget" } };
+    const failed = { ...wire, context_compaction: context };
+    const notice = (response: unknown) => renderSessionMessage(parseTurn(response, wire.session_id), "assistant")
+      .querySelector(".agentic-notice__message")?.textContent;
+    const explanation = notice(failed);
+    expect(explanation).toContain("context limit");
+    expect(explanation).toContain("completed steps");
+    expect(explanation).toContain("larger context window");
+    expect(explanation).toContain("lighter profile");
+    expect(explanation).not.toContain("private diagnostic");
+    expect(notice({ ...failed, provider_failure_code: "timeout" })).toContain("request deadline");
+    expect(notice({ ...failed, reason_code: "computer_operation_approval_expired" })).toContain("approval expired");
+    for (const progress of [{ ...context.progress, reason: "storage_busy" }, { ...context.progress, phase: "completed" }]) {
+      expect(notice({ ...wire, context_compaction: { ...context, progress } })).toContain("The model request failed.");
+    }
+    expect(notice({ ...wire, turn_id: "another-turn" })).toContain("The model request failed.");
   });
 
   test("describes an internal pre-Run storage failure without profile repair or replay", async () => {

@@ -61,11 +61,15 @@ describe("Agentic workspace interaction boundary", () => {
   });
 
 
-  test.each(["submit", "receipt"])("a proven pre-acceptance storage refusal at %s preserves the draft", async phase => {
+  test.each([
+    ["submit", new FunctionToolPreparationStorageBusyError(), "Your draft is ready to send again."],
+    ["receipt", new FunctionToolPreparationStorageBusyError(), "Your draft is ready to send again."],
+    ["submit", new ApiClientError("Rejected", "http", 422, "skill_reference_invalid"), "Check the skill name"],
+    ["receipt", new ApiClientError("Rejected", "http", 422, "skill_reference_invalid"), "Check the skill name"],
+  ] as const)("a proven refusal at %s preserves the draft (%s)", async (phase, error, notice) => {
     const tools = functionToolOperations();
-    tools.submit.mockRejectedValue(phase === "submit" ? new FunctionToolPreparationStorageBusyError()
-      : new ApiClientError("Lost response", "network"));
-    tools.recoverSubmission.mockRejectedValue(new FunctionToolPreparationStorageBusyError());
+    tools.submit.mockRejectedValue(phase === "submit" ? error : new ApiClientError("Lost response", "network"));
+    tools.recoverSubmission.mockRejectedValue(error);
     vi.useFakeTimers();
     const rendering = renderAgentic({ functionTools: tools,
       sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
@@ -76,7 +80,8 @@ describe("Agentic workspace interaction boundary", () => {
     goal.dispatchEvent(new Event("input", { bubbles: true }));
     queryButton(host, "Send")!.click();
     await vi.advanceTimersByTimeAsync(0);
-    expect(host.textContent).toContain("Your draft is ready to send again.");
+    expect(host.textContent).toContain(notice);
+    expect(queryButton(host, "Send")?.disabled).toBe(false);
     expect(goal.value).toBe("Preserve this unsent draft.");
     expect(goal.disabled).toBe(false);
     expect(queryButton(host, "Review profile tools")).toBeUndefined();

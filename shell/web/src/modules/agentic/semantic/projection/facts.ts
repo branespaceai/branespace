@@ -141,7 +141,7 @@ export function spatialProviderBodies(
         providerClass: null,
         dataEgressClass: requirement.dataEgressClass,
         connectionTypeId: null,
-        grantState: requirement.grantStatus,
+        grantState: requirement.grantStatus === "historical" ? "missing" : requirement.grantStatus,
       });
     }
   }

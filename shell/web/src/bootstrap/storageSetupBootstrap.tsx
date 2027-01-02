@@ -16,6 +16,7 @@ export async function startStorageSetup(launch: CapturedStorageSetupFragment): P
   if (!(root instanceof HTMLElement)) throw new Error("Branespace setup root was not found.");
   let operations: StorageSetupOperations | undefined;
   const [active, setActive] = createSignal<StorageSetupOperations>();
+  const [handoffConfirmed, setHandoffConfirmed] = createSignal(false);
   let retired = false;
   const retire = () => { if (!retired) { retired = true; operations?.dispose(); } };
   const pagehide = () => { retire(); setActive(undefined); };
@@ -36,8 +37,12 @@ export async function startStorageSetup(launch: CapturedStorageSetupFragment): P
       // The page owns session custody. Replacing a presentation (including a
       // development hot update) must not revoke the shared setup credentials.
       onCleanup(() => { window.removeEventListener("pagehide", pagehide); retire(); });
-      return <Show when={active()} keyed fallback={<StorageSetup />}>
-        {session => <StorageSetup operations={session} />}
+
+      // Once pagehide clears the setup view, a confirmed handoff needs no new link.
+      return <Show when={active()} keyed fallback={handoffConfirmed()
+        ? <main class="storage-setup-launcher"><h1>Storage setup is complete</h1><p>You can close this tab.</p></main>
+        : <StorageSetup />}>
+        {session => <StorageSetup operations={session} onHandoffConfirmed={() => setHandoffConfirmed(true)} />}
       </Show>;
     }, root);
   } catch (error) {

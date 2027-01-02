@@ -18,6 +18,37 @@ afterEach(() => {
 });
 
 describe("Profile selection owner", () => {
+  test("links app conversations to the exact input settings until a compatible profile is available", async () => {
+    const { functionToolOperations, CONVERSATION_TOOL_PROFILE } = await import("../../../../test-support/functionToolConversation");
+    const tools = functionToolOperations();
+    const setup = fixture({ functionTools: tools }, new AbortController().signal);
+    setup.elements.goal.value = "Keep this draft";
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    const notice = setup.elements.profileLoadNotice.element;
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toContain("Unified tools, text and files");
+    expect(notice.textContent).toContain("Browse tools → Conversation inputs");
+    expect(notice.textContent).toContain("Agent & model → Input support");
+    const link = notice.querySelector<HTMLAnchorElement>('a[href="?settings=profiles"]')!;
+    link.click();
+    expect(setup.openProfiles).toHaveBeenCalledExactlyOnceWith(link);
+    tools.listFunctionToolProfiles.mockRejectedValueOnce(new Error("Catalog unavailable"));
+    await setup.controller.retryProfiles();
+    expect(notice.textContent).toContain("Retry");
+    expect(notice.textContent).not.toContain("Unified tools, text and files");
+    tools.listFunctionToolProfiles.mockResolvedValue({
+      presets: [{ ...CONVERSATION_TOOL_PROFILE, executionProfile: UNIFIED_FUNCTION_TOOLS, functionToolBindings: [] }],
+      limit: 50, returnedCount: 1, nextAfterPresetId: null,
+    });
+    await setup.controller.retryProfiles();
+    expect(notice.hidden).toBe(true);
+    expect(setup.elements.goal.value).toBe("Keep this draft");
+    expect(setup.controller.selectedProfile).toBeUndefined();
+    expect(tools.inspectFunctionToolGrants).not.toHaveBeenCalled();
+    expect(tools.submit).not.toHaveBeenCalled();
+  });
+
   test("offers compatible profiles in an app chat without changing the ordinary composer preference", async () => {
     const { functionToolOperations, CONVERSATION_TOOL_PROFILE } = await import("../../../../test-support/functionToolConversation");
     const tools = functionToolOperations();
@@ -37,6 +68,31 @@ describe("Profile selection owner", () => {
     await setup.controller.chooseProfile("studio-agent");
     expect(setup.controller.selectedProfile?.preset.presetId).toBe("studio-agent");
     expect(window.localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe("first");
+  });
+
+  test("a document keeps only its chosen profile revision when settings change", async () => {
+    const { functionToolOperations, CONVERSATION_TOOL_PROFILE } = await import("../../../../test-support/functionToolConversation");
+    const tools = functionToolOperations();
+    const first = { ...CONVERSATION_TOOL_PROFILE, presetId: "studio", executionProfile: UNIFIED_FUNCTION_TOOLS } as const;
+    const second = { ...first, presetId: "other", modelId: "other-model" };
+    const page = { presets: [first, second], limit: 50, returnedCount: 2, nextAfterPresetId: null };
+    tools.listFunctionToolProfiles.mockResolvedValue(page);
+    window.localStorage.setItem(COMPOSER_PROFILE_STORAGE_KEY, second.presetId);
+    const setup = fixture({ functionTools: tools }, new AbortController().signal);
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    expect(setup.controller.selectedProfile).toBeUndefined();
+    await setup.controller.chooseProfile(first.presetId);
+    setup.controller.requestRefresh(second.presetId);
+    await settle(() => !setup.controller.loading);
+    expect(setup.controller.selectedProfile?.preset.presetId).toBe(first.presetId);
+    tools.listFunctionToolProfiles.mockResolvedValue({
+      ...page, presets: [{ ...first, revision: "new", modelId: "new-model" }, second],
+    });
+    await setup.controller.retryProfiles();
+    expect(setup.controller.selectedProfile).toBeUndefined();
+    expect(setup.elements.profile.trigger.textContent).toContain("Choose a compatible profile");
+    expect(window.localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe(second.presetId);
   });
   test("allows a slow catalog to finish and releases its deadline before authority inspection", async () => {
     vi.useFakeTimers();
@@ -331,6 +387,36 @@ describe("Profile selection owner", () => {
     expect(setup.onLoaded).toHaveBeenCalledOnce();
   });
 
+  test.each(["grant", "reconciliation"])("a peer change supersedes a pending %s result", async stage => {
+    const setup = fixture();
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    const old = deferred<ModelOnlyRunAuthority>();
+    if (stage === "grant") {
+      setup.operations.grantModelOnlyRunAuthority.mockReturnValueOnce(old.promise);
+    } else {
+      setup.operations.grantModelOnlyRunAuthority.mockRejectedValueOnce(new Error("Lost response"));
+      setup.operations.inspectModelOnlyRunAuthority.mockReturnValueOnce(old.promise);
+    }
+    const pending = setup.controller.changeAuthority("grant");
+    if (stage === "reconciliation") await settle(() => setup.operations.inspectModelOnlyRunAuthority.mock.calls.length === 2);
+    setup.state.active = false;
+    setup.controller.requestAuthorityRefresh();
+    setup.controller.requestAuthorityRefresh();
+    old.resolve(authority("model-first"));
+    await pending;
+    expect(setup.controller.authority).toBeUndefined();
+    expect(setup.elements.runDetailsSummary.textContent).toBe("Authorization pending");
+    const latest = { ...authority("model-first"), state: "revoked" as const, conjunctionActive: false };
+    setup.operations.inspectModelOnlyRunAuthority.mockResolvedValue(latest);
+    setup.state.active = true;
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    expect(setup.controller.authority).toBe(latest);
+    expect(setup.operations.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(stage === "grant" ? 2 : 3);
+    expect(setup.operations.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
+  });
+
   test("a late exact-authority reply cannot replace the newly selected profile's authority", async () => {
     const oldReply = deferred<ModelOnlyRunAuthority>();
     const setup = fixture();
@@ -407,11 +493,12 @@ function fixture(overrides: Pick<AgenticViewOperations, "functionTools" | "readC
     attachmentCount: () => 0, abortControlsCheck: vi.fn(), onChange: vi.fn(), onLoaded,
     getRunControls: () => ({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null }),
   });
-  const elements = buildWorkspace("profile-owner");
+  const openProfiles = vi.fn();
+  const elements = buildWorkspace("profile-owner", undefined, undefined, openProfiles);
   document.body.append(elements.root);
   controller.mount(elements);
   disposers.push(() => { controller.dispose(); elements.profile.dispose(); scope.abortAll(); });
-  return { controller, operations, elements, onLoaded, state };
+  return { controller, operations, elements, onLoaded, state, openProfiles };
 }
 
 function companion(id: string): ModelOnlyCompositionPreset {

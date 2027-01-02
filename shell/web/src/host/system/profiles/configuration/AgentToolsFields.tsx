@@ -9,7 +9,7 @@ import type { AgenticProviderCatalog } from "../../../../contracts/agents/agenti
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
 import { FunctionToolCatalogPicker, type SelectedFunctionCatalog } from "../functionTools/FunctionToolCatalogPicker";
 import { FunctionToolSelectionFields, reconcileFunctionToolSelection, type SelectedFunctionTool } from "../functionTools/FunctionToolSelectionFields";
-import { ProfileDisclosure, ProfileSelect } from "./ProfileControls";
+import { ProfileCheckbox, ProfileDisclosure, ProfileSelect } from "./ProfileControls";
 import { UiAlert } from "../../../ui/UiPrimitives";
 import { defaultToolInputModes, functionToolInputLabel, functionToolInputOptions, registeredToolModes, toolModelsForAgent } from "./functionToolInputSupport";
 
@@ -20,7 +20,7 @@ export interface AgentToolsDraft {
   readonly prepare?: () => Promise<boolean>;
 }
 
-/** Adds tools without changing the no-tools execution path or discarding other profile fields. */
+/** Keep ordinary Agents unchanged unless the user selects tools or opts into Unified. */
 export function AgentToolsFields(props: {
   readonly services?: FunctionToolProfileServices;
   readonly providers?: AgenticProviderCatalog;
@@ -45,6 +45,15 @@ export function AgentToolsFields(props: {
   const profile = () => selectedInputMode() ?? suggestedMode();
   const [catalogs, setCatalogs] = createSignal<readonly SelectedFunctionCatalog[]>([]);
   const [selected, setSelected] = createSignal<readonly SelectedFunctionTool[]>([]);
+  // Model checks and automatic suggestions can also supply a mode. Only a
+  // choice in this editor opts an Agent with no bindings into app conversations.
+  const [keepUnified, setKeepUnified] = createSignal(false);
+  const needsSnapshot = () => selected().length > 0 || (keepUnified() && selectedInputMode() === UNIFIED_FUNCTION_TOOLS);
+  function chooseMode(mode: FunctionToolExecutionProfile) {
+    if (selectedInputMode() !== mode) (props.onInputChange ?? setLocalMode)(mode);
+    setKeepUnified(mode === UNIFIED_FUNCTION_TOOLS);
+  }
+  createEffect(() => { if (selectedInputMode() !== UNIFIED_FUNCTION_TOOLS) setKeepUnified(false); });
   const [options, setOptions] = createSignal<FunctionToolOptions>();
   const [loading, setLoading] = createSignal(false);
   const [catalogBusy, setCatalogBusy] = createSignal(false);
@@ -72,17 +81,21 @@ export function AgentToolsFields(props: {
   createEffect(() => {
     const valid = selected().every((item) => item.current);
     const executionProfile = profile();
+    const requested = needsSnapshot();
     props.onChange({
       names: selected().map((item) => item.option.publicName),
       prepare: async () => {
-        if (!selected().length) return true;
+        if (disposed || requested !== needsSnapshot()) return false;
+        if (!requested) return true;
         if ((!options() || Date.now() >= expires()) && !await loadTools(true)) return false;
-        return fresh() && selected().every((item) => item.current);
+        return !disposed && needsSnapshot() && executionProfile === profile() && fresh() && selected().every((item) => item.current);
       },
-      issue: selected().length && !valid
+      issue: !valid
         ? "Load and review your selected tools, or remove tools you no longer need."
+        : keepUnified() && (incompatible() || error())
+        ? "Refresh availability or turn off Unified inputs under Conversation inputs."
         : undefined,
-      selection: executionProfile && selected().length && valid && fresh() ? {
+      selection: executionProfile && requested && valid && fresh() ? {
         executionProfile, snapshotId: options()!.snapshotId,
         bindingIds: selected().map((item) => item.option.bindingId),
       } : undefined,
@@ -187,7 +200,9 @@ export function AgentToolsFields(props: {
         : issue === "provider" ? "This model provider and agent engine don’t share a tool mode for these inputs."
         : checkedHere() ? "The model check succeeded. Refresh availability to look for tools without running another model check."
         : `“${functionToolInputLabel(issue)}” is selected. Check that ${props.modelId} can use tools from apps and connections.`}
-        {" "}{selected().length ? "Remove your selected tools to continue without them." : "You can skip these tools."}</p>
+        {" "}{selected().length ? "Remove your selected tools to continue without them."
+          : keepUnified() ? "To continue without Unified, clear the checkbox under Conversation inputs."
+          : "You can skip these tools."}</p>
       <div class="profile-tool-row__actions">
         {issue !== "engine" && issue !== "provider" && <Show when={props.active !== false && !checkedHere()}>
           {props.renderModelCheck?.(issue, generation()!)}
@@ -212,11 +227,17 @@ export function AgentToolsFields(props: {
     </div>
     <ProfileDisclosure title="Conversation inputs" class="function-tool-input-options" open={!!incompatible() || profile() === TEXT_FUNCTION_TOOLS}>
     <div class="profile-editor-fields">
+      {/* The select can report its initial value on mount. Only a change is a choice. */}
       <ProfileSelect label="Conversation inputs for tools" value={profile() ?? ""}
         disabled={props.disabled || loading() || catalogBusy() || !inputOptions().length}
         options={inputOptions()}
         description={profile() === TEXT_FUNCTION_TOOLS ? "With text only, the agent can list filenames but can’t inspect images." : undefined}
-        onChange={value => (props.onInputChange ?? setLocalMode)(value as FunctionToolExecutionProfile)} />
+        onChange={value => { if (value !== selectedInputMode()) chooseMode(value as FunctionToolExecutionProfile); }} />
+      <Show when={profile() === UNIFIED_FUNCTION_TOOLS && !selected().length}>
+        <ProfileCheckbox label="Use Unified inputs for app conversations without adding tools"
+          checked={keepUnified()} disabled={props.disabled || loading() || catalogBusy()}
+          onChange={checked => checked ? chooseMode(UNIFIED_FUNCTION_TOOLS) : setKeepUnified(false)} />
+      </Show>
     </div>
     </ProfileDisclosure>
   </Show>;

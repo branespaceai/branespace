@@ -422,6 +422,13 @@ type AgentSessionTurnSubmitOptions = {
   signal?: AbortSignal;
 };
 
+export const SKILL_REFERENCE_HTTP = { 422: ["skill_reference_invalid"] } as const;
+
+export function isSkillReferenceRejection(error: unknown): error is ApiClientError {
+  return error instanceof ApiClientError && error.kind === "http" &&
+    error.status === 422 && error.detailCode === "skill_reference_invalid";
+}
+
 export async function submitAgentSessionTurn(
   client: TrustedRouteClient,
   presenterSessionId: string | undefined,
@@ -443,6 +450,7 @@ export async function submitAgentSessionTurn(
     {
       signal: options.signal,
       headers,
+      errorDetails: SKILL_REFERENCE_HTTP,
       maxResponseBytes: 2_097_152,
       body: request.body,
     },

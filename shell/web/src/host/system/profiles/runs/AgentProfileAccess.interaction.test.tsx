@@ -2,9 +2,21 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { AgenticHostOperations, AgenticViewOperations, ModelOnlyRunAuthority } from "../../../../contracts/agents/agentic";
 import { defaultCatalog, toolSequentialCatalog, toolAuthority, sequentialPresetV4 } from "../../../../modules/agentic/interactionFixtures/profiles.test.fixture";
+import { queryButton } from "../../../../modules/agentic/interactionFixtures/browser.test.fixture";
+import { createWorkspaceFixture } from "../../../../modules/agentic/interactionFixtures/workspace.test.fixture";
+import { onboardingOperations } from "../../composition/systemSurfaceFixtures";
+import { SystemProfilesPanel } from "../catalog/SystemProfilesPanel";
 import { chooseProfileOption, profileControl } from "../configuration/profileTestControls";
 import { ProfileDetails } from "./RunProfileDetails";
 import { AgentProfileAccess } from "./AgentProfileAccess";
+
+vi.mock("../../../../bridge/agents/agenticClient", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../../../bridge/agents/agenticClient")>()),
+  agenticRuntimeOperations: { listProviders: vi.fn().mockResolvedValue({
+    runtimeStarted: true, lifecycleError: null, activationError: null,
+    agentProviders: [], modelProviders: [], embeddingProviders: [], memoryRecallProviders: [], memoryObserveProviders: [], compactionProviders: [],
+  }) },
+}));
 
 const profile = toolSequentialCatalog().presets[0]!;
 const states = { leaf_model: "missing", conversation_history: "missing", memory_retention: "missing", memory_embedding: "missing", image_generation: "missing", web_search: "missing" } as const;
@@ -29,6 +41,77 @@ async function ready() { await vi.waitFor(() => expect(document.body.querySelect
 const allow = "Allow model, context and native tools";
 
 describe("native Agent destination permissions", () => {
+  const { renderAgentic } = createWorkspaceFixture();
+
+  test.each(["confirmed", "response lost"])("a fresh conversation rechecks a Settings grant (%s) without sending its draft", async outcome => {
+    const { host, view } = fixture();
+    let access: Parameters<typeof toolAuthority>[2] = {
+      leaf_model: "active", conversation_history: "missing", memory_retention: "active",
+      memory_embedding: "missing", image_generation: "active", web_search: "active",
+    };
+    view.inspectModelOnlyRunAuthority.mockImplementation(async ({ selection }) =>
+      toolAuthority("inspect", selection.executionProfile, access));
+    view.grantModelOnlyRunAuthority.mockImplementation(async ({ selection }) => {
+      access = { ...access, conversation_history: "active", memory_embedding: "active" };
+      if (outcome === "response lost") throw new Error("response lost");
+      return toolAuthority("grant", selection.executionProfile, access);
+    });
+    const revokeModelOnlyRunAuthority = vi.fn<AgenticViewOperations["revokeModelOnlyRunAuthority"]>(async ({ selection }) => {
+      access = { ...access, memory_embedding: "revoked" };
+      return toolAuthority("revoke", selection.executionProfile, access);
+    });
+    let refresh!: () => void;
+    const chat = await renderAgentic({
+      ...view, revokeModelOnlyRunAuthority,
+      subscribeCoreConfigurationInvalidation: listener => { refresh = listener; return { dispose() {} }; },
+    });
+    const draft = chat.host.querySelector<HTMLTextAreaElement>("textarea")!;
+    draft.value = "Keep this draft.";
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+    const send = queryButton(chat.host, "Send")!;
+    expect(send.disabled).toBe(true);
+
+    const operations = onboardingOperations({
+      listCompositionPresets: view.listModelOnlyCompositionPresets,
+      listSequentialCompositionPresets: view.listSequentialCompositionPresets,
+      listEmbeddingTargetPresets: async () => ({ presets: [], defaultPresetId: null }),
+    });
+    const changed = vi.fn(() => refresh());
+    mount(() => <SystemProfilesPanel profiles={undefined} loading={false} error={undefined}
+      agenticHost={host} operations={operations} onRunProfilesChanged={changed} />);
+    const open = await vi.waitFor(() => button(`View details for ${profile.displayName}`));
+    open.click(); await ready(); button("Done").click();
+    expect(changed).not.toHaveBeenCalled();
+    open.click(); await ready(); button(allow).click();
+    const message = outcome === "confirmed" ? "Access is allowed for Text." : "Access could not be confirmed";
+    await vi.waitFor(() => expect(document.body.textContent).toContain(message));
+    expect(changed).not.toHaveBeenCalled();
+    const beforeClose = view.inspectModelOnlyRunAuthority.mock.calls.length;
+    button("Done").click();
+    await vi.waitFor(() => expect(send.disabled).toBe(false));
+    expect(view.inspectModelOnlyRunAuthority.mock.calls.length).toBeGreaterThan(beforeClose);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(chat.host.querySelector<HTMLDetailsElement>(".agentic-run-details")!.hidden).toBe(true);
+    expect(revokeModelOnlyRunAuthority).not.toHaveBeenCalled();
+    chat.host.querySelector<HTMLButtonElement>(".agentic-authority-management-action")!.click();
+    document.querySelector<HTMLButtonElement>('[data-authority-grant-kind="memory_embedding"]')!.click();
+    await vi.waitFor(() => expect(chat.host.textContent).toContain("Memory embedding is revoked"));
+    expect(send.disabled).toBe(true);
+    const beforeRefresh = view.inspectModelOnlyRunAuthority.mock.calls.length;
+    refresh();
+    await vi.waitFor(() => {
+      expect(view.inspectModelOnlyRunAuthority.mock.calls.length).toBeGreaterThan(beforeRefresh);
+      expect(chat.host.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden).toBe(true);
+    });
+    expect(chat.host.textContent).toContain("Conversation context is active");
+    expect(chat.host.textContent).toContain("Memory embedding is revoked");
+    expect(send.disabled).toBe(true);
+    expect(revokeModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ grantKind: "memory_embedding" }));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
+    expect(draft.value).toBe("Keep this draft.");
+    expect(chat.operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
   test("the actual Agent details dialog exposes its existing model, history, Memory and native-tool permissions", async () => {
     const { host, view } = fixture();
     const onAccessReview = vi.fn();

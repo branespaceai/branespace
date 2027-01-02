@@ -28,7 +28,7 @@ describe("native setup authority", () => {
     expect(await session.request("inspect", {})).toEqual({ state: "blank" });
     expect(fetchImpl.mock.calls[1]![0]).toBe("/api/v1/storage-setup/inspect");
     expect(fetchImpl.mock.calls[1]![1]?.headers).toMatchObject({
-      Authorization: `Bearer ${token}`, Accept: 'application/json; profile="branespace.storage-setup.sqlserver.v1"',
+      Authorization: `Bearer ${token}`, Accept: 'application/json; profile="branespace.storage-setup.diagnostics.v2"',
     });
     await expect(redeemStorageSetupAuthority(launch, { fetchImpl, now: () => now })).rejects.toBeInstanceOf(StorageSetupUnavailable);
     expect(fetchImpl).toHaveBeenCalledTimes(2); expect(persistence).not.toHaveBeenCalled();

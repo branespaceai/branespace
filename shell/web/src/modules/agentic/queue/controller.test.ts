@@ -134,6 +134,7 @@ describe("Core-owned prompt queue", () => {
   it.each([
     ["routing_unavailable", "Router unavailable", "before choosing a destination"],
     ["routing_classifier_unavailable", "Routing stopped", "could not get a decision"],
+    ["skill_reference_invalid", "Check skills", "Copy it to the composer"],
     ["profile_preparation_storage_busy", "Storage busy", "before starting this turn"],
     ["function_tool_initial_storage_busy", "Storage busy", "before the Agent could start"],
     ["function_tool_initial_catalog_expired", "Check tool list", "before the Agent could start"],

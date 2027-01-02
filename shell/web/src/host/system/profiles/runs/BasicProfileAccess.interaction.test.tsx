@@ -37,6 +37,90 @@ async function ready() { await vi.waitFor(() => expect(document.body.textContent
 const allow = "Allow model and conversation access";
 
 describe("Basic destination independent authority", () => {
+  test.each(["confirmed", "changed", "lost", "absent"] as const)("a %s prior approval requires an exact separate revoke before any new access", async outcome => {
+    const selected = { ...profile, compactionProviderId: "compact", compactionProviderPluginId: "compact-plugin" };
+    const exact: ModelOnlyRunAuthority = { ...authority, requiredGrants: [...authority.requiredGrants,
+      { kind: "context_compaction", state: "missing", authorityScopeSchemaId: "context.compact.authority_scope.v1", authorityScopeDigest: "compaction" },
+      { kind: "compaction_summary", state: "missing", authorityScopeSchemaId: "model.infer.authority_scope.v1", authorityScopeDigest: "summary" },
+    ] };
+    let state = exact;
+    const view = {
+      listModelOnlyCompositionPresets: vi.fn(async () => ({ defaultPresetId: null, presets: [selected] })),
+      inspectModelOnlyRunAuthority: vi.fn(async () => state),
+      revokeModelOnlyRunAuthority: vi.fn<AgenticViewOperations["revokeModelOnlyRunAuthority"]>(async () => {
+        if (outcome === "lost") throw new Error("No acknowledgement");
+        if (outcome !== "absent") state = { ...exact, requiredGrants: exact.requiredGrants.map(item =>
+          item.kind === "compaction_summary" ? { ...item, state: "revoked" } : item) };
+        return { ...state, operation: "revoke", state: "revoked", grantFound: outcome !== "absent" };
+      }),
+      grantModelOnlyRunAuthority: vi.fn(),
+    };
+    const onGrantStart = vi.fn();
+    mount(() => <BasicProfileAccess profile={selected} onGrantStart={onGrantStart} host={{ bindAgenticView: () => view } as unknown as AgenticHostOperations} />);
+    await ready();
+    button("After restoring a backup").click();
+    expect(onGrantStart).not.toHaveBeenCalled();
+    expect(view.revokeModelOnlyRunAuthority).not.toHaveBeenCalled();
+    if (outcome === "changed") state = { ...exact, requiredGrants: exact.requiredGrants.map(item =>
+      item.kind === "compaction_summary" ? { ...item, state: "active" } : item) };
+    const clear = button("Revoke summary permission");
+    clear.click(); clear.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain({
+      confirmed: "Permission revoked for summary", changed: "Permissions changed", lost: "Revocation could not be confirmed", absent: "No prior approval was found",
+    }[outcome]));
+    if (outcome === "confirmed") expect(document.body.textContent).toContain("Revoked");
+    expect(onGrantStart).toHaveBeenCalledTimes(outcome === "changed" ? 0 : 1);
+    if (outcome === "changed") expect(view.revokeModelOnlyRunAuthority).not.toHaveBeenCalled();
+    else expect(view.revokeModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      selection: expect.objectContaining({ presetId: "basic", expectedPresetRevision: "r1", expectedCompactionScopeDigest: "compaction" }),
+      grantKind: "compaction_summary",
+    }));
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+  test.each(["files", "replaced"] as const)("revoke preflight respects the %s destination", async outcome => {
+    const selected = { ...profile, supportsImageInput: true, compactionProviderId: "compact", compactionProviderPluginId: "compact-plugin" };
+    const [current, setCurrent] = createSignal(selected);
+    let revoked = false;
+    const view = {
+      listModelOnlyCompositionPresets: vi.fn(async () => ({ defaultPresetId: null, presets: [current()] })),
+      inspectModelOnlyRunAuthority: vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>(async ({ selection }) => ({
+        ...authority, executionProfile: selection.executionProfile, requiredGrants: [
+          authority.requiredGrants[0]!,
+          { ...authority.requiredGrants[1]!, authorityScopeDigest: selection.executionProfile,
+            state: revoked && selection.executionProfile === "agent.run.single_move.conversation_history.contextual.v1" ? "revoked" : "missing" },
+          { kind: "context_compaction", state: "missing", authorityScopeSchemaId: "context.compact.authority_scope.v1", authorityScopeDigest: "compaction" },
+          { kind: "compaction_summary", state: "missing", authorityScopeSchemaId: "model.infer.authority_scope.v1", authorityScopeDigest: "summary" },
+        ],
+      })),
+      revokeModelOnlyRunAuthority: vi.fn(async () => { revoked = true; return { grantFound: true }; }),
+      grantModelOnlyRunAuthority: vi.fn(),
+    };
+    mount(() => <BasicProfileAccess profile={current()} host={{ bindAgenticView: () => view } as unknown as AgenticHostOperations} />);
+    await ready();
+    button("After restoring a backup").click();
+    let resume!: (value: ModelOnlyRunAuthority) => void;
+    const pending = new Promise<ModelOnlyRunAuthority>(resolve => { resume = resolve; });
+    if (outcome === "replaced") view.inspectModelOnlyRunAuthority.mockReturnValueOnce(pending);
+    button("Revoke conversation with selected files permission").click();
+    if (outcome === "replaced") {
+      await vi.waitFor(() => expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(3));
+      const { signal } = view.inspectModelOnlyRunAuthority.mock.calls[2]![0];
+      setCurrent({ ...selected, revision: "r2" });
+      expect(signal?.aborted).toBe(true);
+      resume(authority);
+      await ready();
+      expect(view.revokeModelOnlyRunAuthority).not.toHaveBeenCalled();
+      expect(document.body.textContent).not.toContain("Permission revoked");
+    } else {
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Permission revoked for conversation with selected files"));
+      expect(view.revokeModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        grantKind: "conversation_history", selection: expect.objectContaining({ executionProfile: "agent.run.single_move.conversation_history.contextual.v1" }),
+      }));
+      expect(button("Revoke text conversation permission").disabled).toBe(false);
+    }
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+
   test("a provider update discovered after inspection replaces the permission prompt", async () => {
     const { host, view } = fixture();
     const [blocked, setBlocked] = createSignal(false);
@@ -85,9 +169,12 @@ describe("Basic destination independent authority", () => {
     expect(input().textContent?.trim()).toBe("Text");
     expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
   });
-  test("reviews retention and summary calls and sends the exact reviewed compaction digest", async () => {
+  test.each([
+    ["local_runtime", "local_process", "This device"],
+    ["cloud_api", "external_provider", "External provider"],
+  ] as const)("reviews %s summary calls and sends the exact reviewed compaction digest", async (providerClass, dataEgressClass, destination) => {
     const selected = { ...profile, compactionProviderId: "fixture.compact.default", compactionProviderPluginId: "fixture.compact" };
-    const exact = { ...authority, requiredGrants: [...authority.requiredGrants,
+    const exact = { ...authority, providerClass, dataEgressClass, requiredGrants: [...authority.requiredGrants,
       { kind: "context_compaction" as const, state: "missing" as const, authorityScopeSchemaId: "context.compact.authority_scope.v1" as const, authorityScopeDigest: `sha256:${"c".repeat(64)}` },
       { kind: "compaction_summary" as const, state: "missing" as const, authorityScopeSchemaId: "model.infer.authority_scope.v1" as const, authorityScopeDigest: `sha256:${"d".repeat(64)}` },
     ] };
@@ -102,7 +189,11 @@ describe("Basic destination independent authority", () => {
     const host = { bindAgenticView: () => view } as unknown as AgenticHostOperations;
     mount(() => <BasicProfileAccess profile={selected} host={host} />);
     await vi.waitFor(() => expect(document.body.textContent).toContain("Generate context summaries"));
-    expect(document.body.textContent).toContain("Summaries use separate calls to this model. Providers with usage-based pricing may charge");
+    const row = [...document.querySelectorAll("tr")].find(item => item.querySelector("th")?.textContent === "Data destination");
+    expect(row?.querySelector("td")?.textContent).toBe(destination);
+    expect(document.body.textContent).toContain("Summaries use separate calls to this model.");
+    if (dataEgressClass === "local_process") expect(document.body.textContent).not.toMatch(/charg|cost|bill/i);
+    else expect(document.body.textContent).toContain("Providers with usage-based pricing may charge");
     button(allow).click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Model and conversation access is allowed"));
     expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: expect.objectContaining({

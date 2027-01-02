@@ -193,6 +193,7 @@ describe("Agentic workspace interaction boundary", () => {
     });
     await waitFor(() => snapshot !== undefined);
     expect(host.querySelector(".agentic-live-activity__tokens")).toBeNull();
+    expect(host.querySelector(".agentic-session-activity__usage")).toBeNull();
     snapshot(sessionWithTurn(emptySession(), running));
     await waitFor(() => host.querySelector(".agentic-live-activity__tokens")?.textContent === "125+ tokens so far");
     snapshot(sessionWithTurn(emptySession(), {

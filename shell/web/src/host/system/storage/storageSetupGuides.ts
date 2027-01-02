@@ -15,7 +15,7 @@ export interface StorageSetupGuide {
 // and never submit these statements through the storage setup operations.
 const GUIDES: Readonly<Record<string, StorageSetupGuide>> = {
   oracle: {
-    introduction: "For a fresh setup, create a dedicated schema owner and separate runtime account in an existing Oracle PDB. Branespace creates its tables and grants limited runtime access during initialization.",
+    introduction: "For a fresh setup, create a dedicated schema owner and separate runtime account in an existing Oracle PDB on database major version 23 (23ai or 26ai). Branespace creates its tables and grants limited runtime access during initialization.",
     formValues: "Example form values: Service name: FREEPDB1; Core schema owner and Migration account: BRANE_CORE; Runtime account: BRANE_RUNTIME. Substitute your actual PDB name in the SQL and its service name in the form.",
     sections: [
       {
@@ -68,9 +68,13 @@ SELECT name, value FROM v$system_parameter
     ],
   },
   postgresql: {
-    introduction: "Use an existing PostgreSQL server, a dedicated database, and two separate login roles. Leave the Core namespace absent: Branespace creates that schema and its tables during initialization.",
+    introduction: "Use PostgreSQL 17, a dedicated database, and two separate login roles. Leave the Core namespace absent: Branespace creates that schema and its tables during initialization.",
     formValues: "For this example, use Database name: branespace; Core namespace: brane_core; Migration account: brane_core; Runtime account: brane_runtime.",
     sections: [
+      {
+        title: "Plan for backups and recovery",
+        description: "Use --native-tool-directory with the folder containing pg_dump and pg_restore. Both tools must report exactly PostgreSQL 17.11 without a packaging suffix. Ask your administrator for matching tools before storing data.",
+      },
       {
         title: "Create PostgreSQL roles and database",
         description: "Run as a database administrator connected to an administration database such as postgres, outside a transaction. Replace both password placeholders. The migration role owns this dedicated database; the runtime role gets only login and connection access until Branespace grants its object permissions.",

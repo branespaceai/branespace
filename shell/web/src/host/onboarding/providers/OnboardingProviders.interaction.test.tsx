@@ -247,6 +247,25 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(labeledControl(document, "Local inference model to download").value).toBe("");
   });
 
+  test.each(["missing", "installed", "ready"] as const)("reviews model download sizes when Ollama is %s", async runtime => {
+    const review = runtimeStatus("review");
+    const plan = { ...review.plan!, runtime_state: runtime, inference_ready: runtime === "ready",
+      inference_bytes: runtime === "ready" ? 0 : 1048576 };
+    const operations = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
+      review: vi.fn().mockResolvedValue({ ...review, plan }), approve: vi.fn(), cancel: vi.fn() };
+    const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
+      inferenceModel={plan.inference_model} embeddingModel={plan.embedding_model}
+      prepare={vi.fn().mockResolvedValue(true)} useModels={vi.fn()} />, document.body);
+    try {
+      buttonByLabel(document, "Check and review setup").click();
+      await waitFor(() => document.body.textContent?.includes("Install or prepare Ollama and models"));
+      const prefix = runtime === "installed" ? "possible download · " : "";
+      expect(document.body.textContent).toContain(`Inference: ${plan.inference_model} · ${prefix}${runtime === "ready" ? "already available" : "1.0 MiB"}`);
+      expect(document.body.textContent).toContain(`Embeddings: ${plan.embedding_model} · ${prefix}size unavailable`);
+      expect(operations.approve).not.toHaveBeenCalled();
+    } finally { dispose(); }
+  });
+
   test("drops expired suggestions and withholds an old review after editing a model", async () => {
     const operations = { inspect: vi.fn().mockResolvedValueOnce(runtimeStatus("review")).mockResolvedValue(runtimeStatus("review_expired")),
       review: vi.fn().mockRejectedValue(new Error("offline")), approve: vi.fn(), cancel: vi.fn() };

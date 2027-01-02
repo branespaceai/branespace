@@ -37,7 +37,7 @@ export class SpatialNeighborhoodController {
   #projection: SpatialSemanticNeighborhood | null = null;
   #freshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
   #queryKey: string | undefined;
-  #problem: SpatialReadProblem | undefined;
+  #problem: SpatialReadProblem | "discarded_page" | undefined;
   #sequence = 0;
   #request: BoundedRequest | undefined;
   #pendingQuerySequence: number | undefined;
@@ -54,7 +54,12 @@ export class SpatialNeighborhoodController {
 
   get projection(): SpatialSemanticNeighborhood | null { return this.#projection; }
   get freshness(): SpatialSemanticNeighborhoodFreshness { return this.#freshness; }
-  get problem(): SpatialReadProblem | undefined { return this.#problem; }
+  get problem(): SpatialReadProblem | undefined {
+    return this.#problem === "discarded_page" ? undefined : this.#problem;
+  }
+  get continuationDiscarded(): boolean {
+    return this.#problem === "discarded_page" && this.#projection !== null && this.options.candidateGeneration.isAvailable();
+  }
 
   prepareActivation(): void {
     // Switching views does not change the observed corpus or authority. Keep
@@ -362,6 +367,10 @@ export class SpatialNeighborhoodController {
         const problem = spatialReadProblem(error);
         if (problem !== undefined || error instanceof SpatialRelevanceQueryError && error.outcome === "no_routes") {
           this.#problem = problem;
+        } else {
+          // A stale or indexing-pending page cannot be resumed. Offer a fresh
+          // read without treating the index as failed or replaying the cursor.
+          this.#problem = "discarded_page";
         }
         this.options.onChange();
       }

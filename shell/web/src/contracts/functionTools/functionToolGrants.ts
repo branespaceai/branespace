@@ -37,7 +37,7 @@ export interface FunctionToolGrantRequirement {
     readonly authorityScopeSchemaId: string;
     readonly authorityScopeDigest: string;
   };
-  readonly grantStatus: "missing" | "active" | "revoked";
+  readonly grantStatus: "missing" | "active" | "revoked" | "historical";
   readonly grantRevision: number | null;
   readonly toolBindingId: string | null;
   readonly destination: string;

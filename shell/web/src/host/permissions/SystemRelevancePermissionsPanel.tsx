@@ -26,6 +26,7 @@ const MUTATION_DEADLINE_MS = 12_000;
 interface PendingRouteAction {
   readonly kind: "query" | "maintenance";
   readonly action: "grant" | "revoke" | "grant_embedding";
+  readonly reviewedState: PermissionRoute["route"]["state"];
   readonly sourcePluginId: string;
   readonly authorityScopeDigest: string;
   readonly embeddingBindingDigest?: string;
@@ -439,13 +440,14 @@ export function SystemRelevancePermissionsPanel(
       digest === undefined ||
       locked("query") ||
       (action === "grant" && route.state !== "permission_needed") ||
-      (action === "revoke" && route.state !== "authorized")
+      (action === "revoke" && route.state !== "authorized" && route.state !== "permission_needed")
     ) {
       return;
     }
     setPendingAction({
       kind: "query",
       action,
+      reviewedState: route.state,
       sourcePluginId: route.sourcePluginId,
       authorityScopeDigest: digest,
     });
@@ -462,13 +464,14 @@ export function SystemRelevancePermissionsPanel(
       digest === undefined ||
       locked("maintenance") ||
       (action === "grant" && route.state !== "permission_needed") ||
-      (action === "revoke" && route.state !== "authorized")
+      (action === "revoke" && route.state !== "authorized" && route.state !== "permission_needed")
     ) {
       return;
     }
     setPendingAction({
       kind: "maintenance",
       action,
+      reviewedState: route.state,
       sourcePluginId: route.sourcePluginId,
       authorityScopeDigest: digest,
       embeddingBindingDigest: action === "grant_embedding" ? route.embeddingPermission?.bindingDigest : undefined,
@@ -493,7 +496,7 @@ export function SystemRelevancePermissionsPanel(
       pending.sourcePluginId !== route.sourcePluginId ||
       pending.authorityScopeDigest !== route.authorityScopeDigest ||
       (pending.action === "grant" && route.state !== "permission_needed") ||
-      (pending.action === "revoke" && route.state !== "authorized")
+      pending.reviewedState !== route.state
     ) {
       return;
     }
@@ -533,7 +536,9 @@ export function SystemRelevancePermissionsPanel(
       setStatus(
         pending.action === "grant"
           ? "The exact relevance route is authorized until revoked or its binding changes."
-          : "The exact relevance route authorization was revoked.",
+          : pending.reviewedState === "permission_needed"
+            ? "The reviewed route had no active permission at the last check. Review the current status before authorizing."
+            : "The exact relevance route authorization was revoked.",
       );
       try {
         props.onAuthorizationChanged?.();
@@ -575,7 +580,7 @@ export function SystemRelevancePermissionsPanel(
       pending.authorityScopeDigest !== (pending.action === "grant_embedding" ? route.embeddingPermission?.authorityScopeDigest : route.authorityScopeDigest) ||
       (pending.action === "grant_embedding" && (!pending.embeddingBindingDigest || pending.embeddingBindingDigest !== route.embeddingPermission?.bindingDigest)) ||
       (pending.action === "grant" && route.state !== "permission_needed") ||
-      (pending.action === "revoke" && route.state !== "authorized")
+      pending.reviewedState !== route.state
     ) {
       return;
     }
@@ -624,7 +629,9 @@ export function SystemRelevancePermissionsPanel(
           ? "Embedding model access is authorized. Review and authorize semantic indexing separately."
           : pending.action === "grant"
           ? "Host-managed semantic indexing is authorized for this exact scope."
-          : "Host-managed semantic indexing authority was revoked and release is fenced.",
+          : pending.reviewedState === "permission_needed"
+            ? "The reviewed indexing scope had no active permission at the last check. Review the current status before authorizing."
+            : "Host-managed semantic indexing authority was revoked and release is fenced.",
       );
       try {
         props.onAuthorizationChanged?.();
@@ -733,6 +740,8 @@ export function SystemRelevancePermissionsPanel(
         <Show when={selectedPending()}>{pending => <UiAlert severity="warning" title={pending().action !== "revoke" ? "Confirm this exact permission" : "Confirm revocation"}>
           {pending().action === "grant_embedding"
             ? `Allow the displayed relevance module to send ${(selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission?.includesImages ? "text and generated image content" : "text"} to this exact embedding model and provider. This permission persists until revoked; it does not authorize source indexing or conversation searches.`
+            : pending().action === "revoke" && pending().reviewedState === "permission_needed"
+            ? "Revoke any saved permission for this exact scope, including a newer approval. This affects every use of this scope."
             : pending().kind === "query"
             ? `Only this source and the scope shown above will be ${pending().action === "grant" ? "authorized" : "revoked"}.`
             : pending().action === "grant" ? "Only this source, provider, embedding target, recipient, and exact scope will be authorized."
@@ -783,7 +792,13 @@ export function SystemRelevancePermissionsPanel(
       <RelevancePermissionDetails selection={selection()} moduleName={moduleLabel(selection().route.sourcePluginId)}
         settingsModuleName={selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview
           ? moduleLabel((selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview!.pluginId) : undefined}
-        focus={authorizationFocus()} reviewing={selectedPending() !== undefined} />
+        focus={authorizationFocus()} reviewing={selectedPending() !== undefined} reviewDisabled={locked(selection().kind)}
+        onReviewSaved={() => {
+          const item = selection();
+          if (item.route.state !== "permission_needed") return;
+          if (item.kind === "query") reviewRouteAction(item.route, "revoke");
+          else reviewMaintenanceAction(item.route, "revoke");
+        }} />
     </DialogWindow>}</Show>
   </section>;
 }

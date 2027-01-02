@@ -1,3 +1,4 @@
+import { isSkillReferenceRejection } from "../../../bridge/agents/agentSessionClient";
 import { FunctionToolPreparationStorageBusyError } from "../../../contracts/functionTools/functionToolRuns";
 import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
 import type { RunRequestControls, RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
@@ -37,6 +38,11 @@ interface TurnSubmissionOptions {
   readonly onSpatialChanged: () => void;
   readonly onDraftAccepted: () => void;
 }
+function isSubmissionRefusal(error: unknown) {
+  return error instanceof FunctionToolProfileToolsChangedError ||
+    error instanceof FunctionToolPreparationStorageBusyError || isSkillReferenceRejection(error);
+}
+
 /** Submission owns acceptance uncertainty and cancellation; it never retries an effect. */
 export class TurnSubmissionController {
   #controlsCheck: BoundedRequest | undefined;
@@ -117,7 +123,7 @@ export class TurnSubmissionController {
         }
       } catch (error) {
         if (!current()) return;
-        if (pending.functionTools && !signal.aborted && (error instanceof FunctionToolProfileToolsChangedError || error instanceof FunctionToolPreparationStorageBusyError)) {
+        if (pending.functionTools && !signal.aborted && isSubmissionRefusal(error)) {
           this.#pendingSubmission = undefined;
           this.#uncertainLock = false;
           this.#submissionAcceptanceConfirmed = false;
@@ -271,10 +277,15 @@ export class TurnSubmissionController {
     elements.result.append(open);
   }
 
-  private showSubmissionRefusal(error: FunctionToolPreparationStorageBusyError | FunctionToolProfileToolsChangedError,
+  private showSubmissionRefusal(error: unknown,
     profile: SelectableSequentialProfile, sessionId: string): void {
     const elements = this.options.getElements();
     if (!elements) return;
+    if (isSkillReferenceRejection(error)) {
+      renderNotice(elements.result, "Message not sent. Check the skill name. Pick an enabled skill from the suggestions or remove the reference. You can select up to 16 skills.", "warning");
+      this.options.onChange();
+      return;
+    }
     if (error instanceof FunctionToolPreparationStorageBusyError) {
       renderNotice(elements.result, "The profile timed out waiting for database access. Your draft is ready to send again.", "warning");
       this.options.onChange();
@@ -424,7 +435,7 @@ export class TurnSubmissionController {
       this.options.session.startSessionStream();
     } catch (error) {
       if (!this.options.isDisposed()) {
-        if (error instanceof FunctionToolProfileToolsChangedError || error instanceof FunctionToolPreparationStorageBusyError) {
+        if (isSubmissionRefusal(error)) {
           this.showSubmissionRefusal(error, profile, session.summary.sessionId);
         } else if (
           request !== undefined && (mutationAcceptanceWasConfirmed(error) ||

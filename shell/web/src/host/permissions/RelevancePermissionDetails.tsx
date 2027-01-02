@@ -1,4 +1,4 @@
-import { Accordion, Icon } from "@brane-uikit";
+import { Accordion, Button, Icon } from "@brane-uikit";
 import { Show, createEffect, createSignal } from "solid-js";
 import type { RelevanceAuthorizationFocus } from "../../contracts/relevance/relevanceAuthorizations";
 import { UiAlert, UiKeyValueTable } from "../ui/UiPrimitives";
@@ -10,6 +10,8 @@ export function RelevancePermissionDetails(props: {
   settingsModuleName?: string;
   focus: RelevanceAuthorizationFocus | undefined;
   reviewing: boolean;
+  reviewDisabled: boolean;
+  onReviewSaved: () => void;
 }) {
   const [expanded, setExpanded] = createSignal<string[]>([]);
   const route = () => props.selection.route;
@@ -106,6 +108,28 @@ export function RelevancePermissionDetails(props: {
           </UiKeyValueTable>
         </Accordion.Content>
       </Accordion.Item>
+      <Show when={!props.reviewing && (maintenance()?.embeddingPermission || (route().state === "permission_needed" && route().authorityScopeDigest))}>
+        <Accordion.Item class="br-accordion__item" value="restore">
+          <Accordion.Header class="br-accordion__heading"><Accordion.Trigger class="br-accordion__trigger">After restoring a backup<Icon name="plus" /></Accordion.Trigger></Accordion.Header>
+          <Accordion.Content class="br-accordion__content">
+            <Show when={maintenance()?.embeddingPermission} fallback={<>
+              <p>If you restored this workspace, revoke any saved permission for this scope before authorizing it again.</p>
+              <Button variant="quiet" disabled={props.reviewDisabled} onClick={props.onReviewSaved}>Review saved permission</Button>
+            </>}>
+              <p>Check <strong>Model permission scope</strong> under <strong>Exact scope and technical details</strong> before revoking a saved permission. Revoking it affects everyone using that scope.</p>
+              <Show when={maintenance()?.embeddingPermission?.includesImages} fallback={
+                <>
+                  <p>After a provider update, the same model name can refer to a different permission. For a compatible saved text index, check <code>model-embedding authority revoke --help</code> and use <code>--restored-index-source</code> with the <strong>Module ID</strong> above.</p>
+                  <p>Checking the model may contact its provider. Compare the terminal’s <code>authority_scope_digest</code> with <strong>Model permission scope</strong>. If the review is unavailable or they differ, stop. Omitting the source option can revoke a different permission.</p>
+                  <p>If the result is unknown, do not repeat the revoke. In the same workspace, use <code>model-embedding authority inspect --help</code> to check the original caller and scope. This panel can still show <strong>Model permission needed</strong> after revocation.</p>
+                </>
+              }>
+                <p>This permission includes images. Do not use the text embedding command to revoke it.</p>
+              </Show>
+            </Show>
+          </Accordion.Content>
+        </Accordion.Item>
+      </Show>
     </Accordion>
   </div>;
 }

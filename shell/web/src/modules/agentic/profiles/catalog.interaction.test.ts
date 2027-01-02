@@ -1,3 +1,4 @@
+import { routing } from "../interactionFixtures/routing.test.fixture";
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
@@ -484,6 +485,72 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).toContain("Edit and save this older profile");
     expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
     expect(queryButton(host, "Send")?.disabled).toBe(true);
+  });
+
+  test.each(["success", "failure"] as const)("transitions from empty setup guidance through refresh %s to a usable profile", async (refresh) => {
+    let invalidate: (() => void) | undefined;
+    const open = vi.fn();
+    const list = vi.fn<NonNullable<AgenticViewOperations["listSequentialCompositionPresets"]>>()
+      .mockResolvedValueOnce({ defaultPresetId: null, presets: [] })
+      .mockResolvedValue(defaultSequentialCatalog());
+    if (refresh === "failure") list.mockRejectedValueOnce(new Error("Catalog unavailable"));
+    const { host, operations } = await renderAgentic({
+      listSequentialCompositionPresets: list,
+      onOpenProfiles: open,
+      subscribeCoreConfigurationInvalidation(listener) {
+        invalidate = listener;
+        return { dispose() {} };
+      },
+    });
+
+    await waitFor(() => host.textContent?.includes("No run profile selected"));
+    const notice = host.querySelector<HTMLElement>(".agentic-profile-issue")!;
+    expect(notice).not.toBeNull();
+    expect(notice.textContent).toContain("System → Settings → Onboarding Wizard");
+    expect(host.textContent).not.toContain("Choose a profile.");
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.disabled).toBe(true);
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+    const link = notice.querySelector<HTMLAnchorElement>('a[href="?settings=profiles"]')!;
+    link.click();
+    expect(open).toHaveBeenCalledWith(link);
+    expect(list).toHaveBeenCalledOnce();
+
+    invalidate?.();
+    const notices = host.querySelector<HTMLElement>(".agentic-profile-load-notice")!;
+    if (refresh === "failure") {
+      await waitFor(() => queryButton(notices, "Retry")?.disabled === false);
+      expect(notices.querySelector(".agentic-profile-issue")).toBeNull();
+      expect(notices.querySelectorAll(".ui-alert")).toHaveLength(1);
+      expect(queryButton(host, "Send")?.disabled).toBe(true);
+      expect(list).toHaveBeenCalledTimes(2);
+      queryButton(notices, "Retry")!.click();
+    }
+    await waitFor(() => host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.disabled === false);
+    expect(notices.hidden).toBe(true);
+    expect(list).toHaveBeenCalledTimes(refresh === "failure" ? 3 : 2);
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.disabled).toBe(false);
+    expect(host.querySelector(".agentic-profile-issue")).toBeNull();
+    expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
+  test("keeps a failed read distinct from an empty conversation catalog", async () => {
+    const { host } = await renderAgentic({
+      listSequentialCompositionPresets: vi.fn().mockRejectedValue(new Error("Unavailable")),
+    });
+    await waitFor(() => queryButton(host, "Retry") !== undefined);
+    expect(host.textContent).not.toContain("Onboarding Wizard");
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+  });
+
+  test("keeps a router-only catalog distinct from an empty conversation catalog", async () => {
+    const { host } = await renderAgentic({
+      sequentialCatalog: { defaultPresetId: null, presets: [] }, routing: routing(),
+    });
+    await waitFor(() => host.textContent?.includes("No run profile selected"));
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.disabled).toBe(false);
+    expect(host.textContent).not.toContain("Onboarding Wizard");
   });
 
   test("does not select a profile by ordering when Core has no default", async () => {

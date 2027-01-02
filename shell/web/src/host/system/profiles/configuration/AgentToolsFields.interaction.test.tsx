@@ -1,10 +1,10 @@
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { CHOICES, DRAFT, OPTIONS, PRESET_ID, REVISION, SOURCE, TOOL_OPTIONS } from "../../../../../test-support/functionTools";
+import { CHOICES, DRAFT, OPTIONS, PRESET_ID, REVISION, SOURCE, TOOL_OPTIONS, UUID } from "../../../../../test-support/functionTools";
 import type { ConnectionOperations } from "../../../../contracts/connections/connections";
 import type { RemoteToolOperations } from "../../../../contracts/connections/remoteTools";
-import { INSTRUCTION_CONTEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS,
+import { INSTRUCTION_CONTEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS,
   FunctionToolOptionsReadError, type FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
 import { AgentToolsFields, type AgentToolsDraft } from "./AgentToolsFields";
@@ -30,7 +30,7 @@ function delayedResponse<T>(value: T, milliseconds: number, signal?: AbortSignal
   });
 }
 
-function fixture() {
+function fixture(mode?: "suggested" | "checked") {
   const profiles = {
     listFunctionToolLeafDependents: vi.fn(), listFunctionToolProfiles: vi.fn(),
     inspectFunctionToolProfile: vi.fn(), deleteFunctionToolProfile: vi.fn(),
@@ -61,7 +61,8 @@ function fixture() {
     mount(onChooseModel?: () => void, renderModelCheck?: () => string) {
       dispose = render(() => <AgentToolsFields services={services}
         agentProviderId={DRAFT.agentProviderId} modelProviderId={DRAFT.modelProviderId} modelId={model()}
-        presetId={PRESET_ID} presetRevision={REVISION} disabled={false}
+        presetId={PRESET_ID} presetRevision={REVISION} disabled={false} hasNativeTools={mode === "suggested"}
+        input={mode === "checked" ? { mode: UNIFIED_FUNCTION_TOOLS, checkedGeneration: CHOICES.hostGenerationId } : undefined}
         onChooseModel={onChooseModel} renderModelCheck={renderModelCheck} onChange={changed} onBusyChange={busy} />, document.body);
     },
   };
@@ -215,6 +216,75 @@ describe("Agent tool options with installed MCP integration and no connections",
     expect(document.body.textContent).not.toContain("Check the selected model and connections");
     expect(f.busy).toHaveBeenLastCalledWith(false);
     expect(profileButton(document, "Browse installed tools").disabled).toBe(false);
+  });
+
+  test.each(["suggested", "checked"] as const)("a %s Unified mode needs explicit confirmation to save without app tools", async mode => {
+    const f = fixture(mode);
+    f.profiles.listFunctionToolOptions.mockResolvedValue({
+      ...OPTIONS, modelContractId: "model.infer.contextual_tools.v4", presetId: PRESET_ID, presetRevision: REVISION, options: [TOOL_OPTIONS[0]!],
+    });
+    f.mount();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("0 selected · 1 available"));
+    profileButton(document, "Conversation inputs").click();
+    expect(profileControl(document, "Conversation inputs for tools").dataset.value).toBe(UNIFIED_FUNCTION_TOOLS);
+    const draft = () => f.changed.mock.calls.at(-1)![0];
+    expect(draft().selection).toBeUndefined();
+    await expect(draft().prepare!()).resolves.toBe(true);
+    const confirm = profileControl(document, "Use Unified inputs for app conversations without adding tools");
+    confirm.click();
+    await vi.waitFor(() => expect(draft().selection).toEqual({
+      executionProfile: UNIFIED_FUNCTION_TOOLS, snapshotId: OPTIONS.snapshotId, bindingIds: [],
+    }));
+    confirm.click();
+    expect(draft().selection).toBeUndefined();
+    expect(f.remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(f.remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test("an explicit Unified mode needs a current snapshot even with zero available tools", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const unified = { ...OPTIONS, modelContractId: "model.infer.contextual_tools.v4" as const,
+      presetId: PRESET_ID, presetRevision: REVISION, options: [] };
+    f.mount();
+    await vi.advanceTimersByTimeAsync(0);
+    f.profiles.listFunctionToolOptions.mockResolvedValue(unified);
+    profileButton(document, "Conversation inputs").click();
+    chooseProfileOption(profileControl(document, "Conversation inputs for tools"), UNIFIED_FUNCTION_TOOLS);
+    await vi.advanceTimersByTimeAsync(0);
+    const draft = () => f.changed.mock.calls.at(-1)![0];
+    expect(draft().selection).toEqual({
+      executionProfile: UNIFIED_FUNCTION_TOOLS, snapshotId: OPTIONS.snapshotId, bindingIds: [],
+    });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(draft().selection).toBeUndefined();
+    f.profiles.listFunctionToolOptions.mockRejectedValueOnce(new Error("Stale profile"));
+    await expect(draft().prepare!()).resolves.toBe(false);
+    expect(draft().selection).toBeUndefined();
+    expect(draft().issue).toBeTruthy();
+    f.profiles.listFunctionToolOptions.mockResolvedValue({ ...unified, snapshotId: UUID("1") });
+    await expect(draft().prepare!()).resolves.toBe(true);
+    expect(f.profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+      executionProfile: UNIFIED_FUNCTION_TOOLS, presetId: PRESET_ID, presetRevision: REVISION, remoteCatalogOperationIds: [],
+    }));
+    expect(draft().selection).toMatchObject({ snapshotId: UUID("1"), bindingIds: [] });
+  });
+
+  test("unsupported Unified cannot silently save an ordinary Agent", async () => {
+    const f = fixture();
+    f.mount();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("0 selected · 1 available"));
+    f.profiles.listFunctionToolCompositionOptions.mockResolvedValue({ ...CHOICES, modelOptions: [] });
+    profileButton(document, "Conversation inputs").click();
+    chooseProfileOption(profileControl(document, "Conversation inputs for tools"), UNIFIED_FUNCTION_TOOLS);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("To continue without Unified"));
+    const draft = () => f.changed.mock.calls.at(-1)![0];
+    expect(draft().issue).toBeTruthy();
+    await expect(draft().prepare!()).resolves.toBe(false);
+    profileControl(document, "Use Unified inputs for app conversations without adding tools").click();
+    expect(draft()).toMatchObject({ selection: undefined, issue: undefined });
+    await expect(draft().prepare!()).resolves.toBe(true);
+    expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledOnce();
   });
 
   test("empty options are valid and allow saving an Agent without tools", async () => {

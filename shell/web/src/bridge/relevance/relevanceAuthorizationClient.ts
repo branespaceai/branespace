@@ -600,7 +600,7 @@ function classifyMutationFailure(
   if (error instanceof ApiClientError && error.status === 409) {
     return new RelevanceAuthorizationMutationError(
       "conflict",
-      "This relevance route changed before the command completed. Refresh its current scope before deciding again.",
+      "There is a permission conflict. Refresh the permission details before deciding again.",
     );
   }
   if (

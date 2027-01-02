@@ -18,6 +18,8 @@ const ERROR_TEXT: Record<StorageSetupErrorCode, string> = {
   credential_outcome_unknown: "A password save or cleanup was not confirmed. Reconcile the saved attempt; do not repeat the write.",
   credential_ownership_conflict: "The saved credential does not match this setup attempt. It has not been replaced or removed.",
   target_unavailable: "The database could not be verified. Check its address, TLS trust, accounts and permissions.",
+  postgresql_version_unsupported: "Branespace requires PostgreSQL 17. Choose a database on that version and test the connection again.",
+  oracle_version_unsupported: "Branespace requires Oracle Database major version 23 (23ai or 26ai). Choose a database on that version and test the connection again.",
   sqlserver_version_unsupported: "Branespace requires SQL Server 2025 (major version 17). Select a database on that version, then test the connection again.",
   sqlserver_snapshot_isolation_required: "Snapshot isolation must be ON for this database. Ask your database administrator to enable ALLOW_SNAPSHOT_ISOLATION and wait for the state to reach ON, then test again.",
   operator_permissions_required: "The migration account is missing required setup permissions. Ask your database administrator to check its schema and database-lock permissions.",
@@ -30,7 +32,7 @@ const ERROR_TEXT: Record<StorageSetupErrorCode, string> = {
 };
 const ADOPTED = ["storage_entered", "published"];
 
-export function StorageSetup(props: { operations?: StorageSetupOperations }) {
+export function StorageSetup(props: { operations?: StorageSetupOperations; onHandoffConfirmed?: () => void }) {
   const formId = `storage-setup-${createUniqueId()}`;
   const [open, setOpen] = createSignal(true);
   const [snapshot, setSnapshot] = createSignal<StorageSetupSnapshot>();
@@ -195,8 +197,13 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
       : recovery?.profile === "personal-core.v1" ? { expected_binding_digest: recovery.binding_digest } : undefined;
     if (!target) return;
     setRequestingOpen(true); setBusy(true); setError(undefined);
-    try { await props.operations!.continueToCore(target); if (!disposed) { setHandoffRequested(true); props.operations!.dispose(); } }
-    catch { if (!disposed) { setUnconfirmed(true); setError("The handoff was not confirmed. Branespace may already be opening. Open Branespace from this computer to check; do not repeat database creation."); } }
+    try {
+      await props.operations!.continueToCore(target);
+      if (!disposed) {
+        setHandoffRequested(true); props.operations!.dispose();
+        props.onHandoffConfirmed?.();
+      }
+    } catch { if (!disposed) { setUnconfirmed(true); setError("The handoff was not confirmed. Branespace may already be opening. Open Branespace from this computer to check; do not repeat database creation."); } }
     finally { if (!disposed) { setRequestingOpen(false); setBusy(false); } }
   }
   const activeStep = createMemo(() => intent() ? 2 : step());

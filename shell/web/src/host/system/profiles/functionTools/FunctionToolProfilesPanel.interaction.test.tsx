@@ -15,6 +15,7 @@ import {
 } from "../../../../../test-support/functionTools";
 import {
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+  UNIFIED_FUNCTION_TOOLS,
   FunctionToolProfileMutationError,
   type FunctionToolProfile,
   type FunctionToolProfileOperations,
@@ -217,6 +218,16 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
 const button = profileButton;
 function change(_host: HTMLElement, label: string, value: string) {
   changeProfileControl(profileControl(document.body, label), value);
+}
+
+async function editAgentAndSelectNotes() {
+  await vi.waitFor(() => expect(button(document.body, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
+  button(document.body, `Edit ${DRAFT.displayName}`).click();
+  await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
+  profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  button(document.body, "Browse tools").click();
+  await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
+  document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
 }
 
 describe("function-tool profiles in Settings", () => {
@@ -837,8 +848,9 @@ describe("function-tool profiles in Settings", () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
-  test.each([false, true])("creates an Agent with optional tools (%s) and the shared default", async (withTools) => {
-    const { host, old, profiles } = fixture();
+  test.each(["ordinary", "selected tool", "Unified"])("creates an Agent (%s) and the shared default", async (mode) => {
+    const { host, old, profiles, grants } = fixture();
+    const withTools = mode !== "ordinary";
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, options: [TOOL_OPTIONS[0]!] });
     await vi.waitFor(() => expect(button(document.body, "Create profile").disabled).toBe(false));
     button(document.body, "Create profile").click();
@@ -853,7 +865,12 @@ describe("function-tool profiles in Settings", () => {
     if (withTools) {
       button(document.body, "Browse tools").click();
       await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
-      document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
+      if (mode === "Unified") {
+        profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, modelContractId: "model.infer.contextual_tools.v4", options: [] });
+        button(document.body, "Conversation inputs").click();
+        change(host, "Conversation inputs for tools", UNIFIED_FUNCTION_TOOLS);
+        await vi.waitFor(() => expect(host.textContent).toContain("0 selected · 0 available"));
+      } else profileControl(document, "Select tool Read notes").click();
     }
     profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(button(document.body, "Finish").disabled).toBe(false);
@@ -865,21 +882,18 @@ describe("function-tool profiles in Settings", () => {
     expect(profiles.createFunctionToolProfile).toHaveBeenCalledTimes(withTools ? 1 : 0);
     expect(old.createSequentialCompositionPreset).toHaveBeenCalledTimes(withTools ? 0 : 1);
     if (withTools) expect(profiles.createFunctionToolProfile).toHaveBeenCalledWith(expect.objectContaining({
-      displayName: DRAFT.displayName, bindingIds: [TOOL_OPTIONS[0]!.bindingId], snapshotId: OPTIONS.snapshotId,
+      displayName: DRAFT.displayName, modelId: DRAFT.modelId, modelProviderId: DRAFT.modelProviderId, snapshotId: OPTIONS.snapshotId,
+      executionProfile: mode === "Unified" ? UNIFIED_FUNCTION_TOOLS : OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+      bindingIds: mode === "Unified" ? [] : [TOOL_OPTIONS[0]!.bindingId],
     }));
+    expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
 
   test("adds tools to an existing Agent without losing its identity, native selections or default", async () => {
     const original = plainAgent({ webSearchProviderId: "fixture.web", webSearchProviderPluginId: "fixture.model", webSearchModelId: "web-model" });
     const { host: _host, old, profiles } = fixture([], [original]);
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, presetId: PRESET_ID, presetRevision: REVISION, options: [TOOL_OPTIONS[0]!] });
-    await vi.waitFor(() => expect(button(document.body, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
-    button(document.body, `Edit ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
-    profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    button(document.body, "Browse tools").click();
-    await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
-    document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
+    await editAgentAndSelectNotes();
     profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(button(document.body, "Finish").disabled).toBe(false);
     button(document.body, "Finish").click();
@@ -910,13 +924,7 @@ describe("function-tool profiles in Settings", () => {
   test("reports a confirmed edit separately from a failed profile refresh and does not repeat the save", async () => {
     const { host: _host, old, profiles } = fixture([], [plainAgent()]);
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, presetId: PRESET_ID, presetRevision: REVISION, options: [TOOL_OPTIONS[0]!] });
-    await vi.waitFor(() => expect(button(document.body, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
-    button(document.body, `Edit ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
-    profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    button(document.body, "Browse tools").click();
-    await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
-    document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
+    await editAgentAndSelectNotes();
     profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     old.listSequentialCompositionPresets.mockRejectedValueOnce(new Error("Fixture read unavailable"));
     button(document.body, "Finish").click();
@@ -938,13 +946,7 @@ describe("function-tool profiles in Settings", () => {
   test("changing conversation inputs requires selected tools to be reviewed again", async () => {
     const { host, profiles } = fixture([], [plainAgent()]);
     profiles.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, options: [TOOL_OPTIONS[0]!] });
-    await vi.waitFor(() => expect(button(document.body, `Edit ${DRAFT.displayName}`).disabled).toBe(false));
-    button(document.body, `Edit ${DRAFT.displayName}`).click();
-    await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
-    profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    button(document.body, "Browse tools").click();
-    await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
-    document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
+    await editAgentAndSelectNotes();
     change(host, "Conversation inputs for tools", OPTIONAL_CONTEXT_FUNCTION_TOOLS);
     profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(button(document.body, "Finish").disabled).toBe(true);

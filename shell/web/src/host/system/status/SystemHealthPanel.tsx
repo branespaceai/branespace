@@ -245,7 +245,7 @@ function preflightGuidance(code: string): string {
     case "source_manifest_missing":
       return "Source files are missing. Restore this plugin to a configured plugin source, or disable it in Plugins Manager if you no longer need it.";
     case "source_manifest_conflict":
-      return "Multiple source copies declare this plugin. Remove the duplicate source copies, then refresh node health.";
+      return "Multiple sources provide this plugin. Open the plugin in Plugins Manager for details. Leave bundled and Registry files in place.";
     case "activation_manifest_invalid":
       return "The plugin manifest is invalid. Restore a valid plugin release, or disable this plugin.";
     case "manifest_path_mismatch":

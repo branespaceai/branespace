@@ -104,6 +104,52 @@ describe("plugin lifecycle trusted route client", () => {
     }
   });
 
+  test("accepts managed instruction-only transitions tied to the reviewed manifest", async () => {
+    const plugin = projection({ pluginId: "local.skills.s11111111111111111111111111111111", lifecycleState: "enabled", enabled: true });
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const operations = createPluginLifecycleOperations(routeClient(post));
+    const proof = { plugin_id: plugin.pluginId, runtime_reconciliation: "not_required", managed_skill_manifest_digest: DIGEST };
+    const disabled = { ...enableResponse(true, "not_required"), ...proof, state: "disabled", enabled: false };
+    post.mockResolvedValueOnce(disabled);
+    await expect(operations.disablePlugin({ plugin })).resolves.toMatchObject({ state: "disabled", runtimeReconciliation: "not_required" });
+    post.mockResolvedValueOnce({ ...enableResponse(true, "not_required"), ...proof });
+    await expect(operations.enablePlugin({ plugin: { ...plugin, lifecycleState: "disabled", enabled: false } }))
+      .resolves.toMatchObject({ state: "enabled", runtimeReconciliation: "not_required" });
+    post.mockResolvedValueOnce({ ...activationResponse(), ...proof });
+    await expect(operations.activatePlugin({ plugin })).resolves.toMatchObject({ activated: true, runtimeReconciliation: "not_required" });
+    post.mockResolvedValueOnce({ ...disabled, state: null });
+    await expect(operations.uninstallPlugin({ plugin })).resolves.toMatchObject({ state: null, runtimeReconciliation: "not_required" });
+    expect(post).toHaveBeenCalledTimes(4);
+  });
+
+  test("keeps missing, contradictory, stale and lost skill replies uncertain without replay", async () => {
+    const plugin = projection({ pluginId: "local.skills.s11111111111111111111111111111111", lifecycleState: "enabled", enabled: true });
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const operations = createPluginLifecycleOperations(routeClient(post));
+    const disabled = { ...enableResponse(true, "not_required"), plugin_id: plugin.pluginId, state: "disabled", enabled: false };
+    const verified = { ...disabled, managed_skill_manifest_digest: DIGEST };
+    for (const receipt of [disabled, { ...verified, managed_skill_manifest_digest: null },
+      { ...verified, managed_skill_manifest_digest: `sha256:${"f".repeat(64)}` },
+      { ...verified, runtime_reconciliation: "managed_reconnect" }, { ...verified, changed: false }]) {
+      post.mockResolvedValueOnce(receipt);
+      await expect(operations.disablePlugin({ plugin })).rejects.toBeInstanceOf(TypeError);
+    }
+    for (const mismatch of [{ pluginId: "example.plugin" }, { runtimeLoaded: true }, { sourceDiscovered: false },
+      { sourceManifestDigest: null }, { sourceVersion: "1.1.0" }]) {
+      const current = { ...plugin, ...mismatch };
+      post.mockResolvedValueOnce({ ...verified, plugin_id: current.pluginId });
+      await expect(operations.disablePlugin({ plugin: current })).rejects.toBeInstanceOf(TypeError);
+    }
+    post.mockResolvedValueOnce({ ...disabled, state: null });
+    await expect(operations.uninstallPlugin({ plugin })).rejects.toBeInstanceOf(TypeError);
+    post.mockResolvedValueOnce({ ...activationResponse(), plugin_id: plugin.pluginId, runtime_reconciliation: "not_required",
+      managed_skill_manifest_digest: DIGEST, runtime_artifact_revision: null });
+    await expect(operations.activatePlugin({ plugin })).rejects.toBeInstanceOf(TypeError);
+    post.mockRejectedValueOnce(new Error("reply lost"));
+    await expect(operations.disablePlugin({ plugin })).rejects.toThrow("reply lost");
+    expect(post).toHaveBeenCalledTimes(13);
+  });
+
   test("uninstalls the reviewed lifecycle identity and rejects contradictory removal receipts", async () => {
     const plugin = projection();
     const receipt = { plugin_id: plugin.pluginId, name: plugin.name, version: plugin.lifecycleVersion,

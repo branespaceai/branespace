@@ -137,6 +137,7 @@ describe("SystemHealthPanel typed Core projection", () => {
     const dispose = render(() => <SystemHealthPanel onOpenOperationalStatus={onOpenOperationalStatus}
       operationalIssueCount={2} inventory={inventory([
         blockedPlugin("probe", "System Runtime Probe", "source_manifest_missing"),
+        blockedPlugin("conflict", "Conflicting plugin", "source_manifest_conflict"),
         blockedPlugin("dependent", "Dependent plugin", "required_capability_unavailable"),
         { ...blockedPlugin("contracts", "Contract definitions", "activation_manifest_invalid"), sourceOnly: true },
         { ...blockedPlugin("disabled", "Disabled plugin", "source_manifest_missing"), enabled: false, preflightState: "skipped" },
@@ -150,6 +151,7 @@ describe("SystemHealthPanel typed Core projection", () => {
     expect(notice.textContent).toContain("ai.branespace.probe");
     expect(notice.textContent).toContain("Source files are missing");
     expect(notice.textContent).toContain("disable it in Plugins Manager");
+    expect(notice.textContent).toContain("Leave bundled and Registry files in place");
     expect(notice.textContent).toContain("A required capability is unavailable");
     expect(notice.textContent).toContain("This source supplies shared contract definitions and needs no activation");
     expect(notice.textContent).not.toContain("The plugin manifest is invalid");
@@ -163,6 +165,8 @@ describe("SystemHealthPanel typed Core projection", () => {
     expect(onOpenOperationalStatus).toHaveBeenCalledOnce();
     button(notice, "Open System Runtime Probe in Plugins Manager").click();
     expect(onOpenPlugins).toHaveBeenLastCalledWith("ai.branespace.probe");
+    button(notice, "Open Conflicting plugin in Plugins Manager").click();
+    expect(onOpenPlugins).toHaveBeenLastCalledWith("ai.branespace.conflict");
     button(notice, "Open Dependent plugin in Plugins Manager").click();
     expect(onOpenPlugins).toHaveBeenLastCalledWith("ai.branespace.dependent");
     const info = button(host, "About node health");

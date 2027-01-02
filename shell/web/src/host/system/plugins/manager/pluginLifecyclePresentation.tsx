@@ -219,7 +219,12 @@ export function pluginCardStatus(
   if (hasLocalPluginReleaseDifference(plugin)) {
     return { label: `Local source v${plugin.sourceVersion}`, tone: "warning", action: "install", group: "release" };
   }
-  if (!plugin.sourceDiscovered) return { label: "Source missing", tone: "warning", group: "attention" };
+  if (!plugin.sourceDiscovered) {
+    const blockers = plugin.preflightBlockers.map((blocker) => blocker.code);
+    const label = blockers.includes("source_manifest_conflict") ? "Source conflict"
+      : blockers.includes("source_manifest_missing") ? "Source missing" : "Source unavailable";
+    return { label, tone: "warning", group: "attention" };
+  }
   if (inventory?.activationError != null) return { label: "Activation unknown", tone: "muted", group: "attention" };
   if (plugin.activated) {
     if (plugin.runtimeReconciliationRequired === true) {
@@ -428,7 +433,10 @@ export function pluginActivationRepair(code: string): { readonly title: string; 
     case "source_manifest_missing":
       return { title: "Plugin source is missing", nextStep: "Restore this plugin in its configured source location, then refresh Settings. Activation cannot continue while its files are unavailable." };
     case "source_manifest_conflict":
-      return { title: "More than one source defines this plugin", nextStep: "Keep the intended source in the configured plugin roots, remove the duplicate source, then refresh Settings." };
+      return {
+        title: "More than one source defines this plugin",
+        nextStep: "Review any extra plugin folders you configured. Leave bundled and Registry files in place. If those two sources conflict, check the official Registry for an approved release newer than the bundled version. If you can’t verify the versions, stop here.",
+      };
     case "required_capability_unavailable":
       return { title: "A required capability is unavailable", nextStep: "Install and enable a plugin that provides the capability shown above, then return here to activate this plugin." };
     case "activation_migration_missing":

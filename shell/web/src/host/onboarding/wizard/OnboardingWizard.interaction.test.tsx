@@ -563,6 +563,29 @@ describe("OnboardingWizard mixed-provider composition", () => {
     );
   });
 
+  test.each([false, true])("explains a missing default Agent only when isolated (extra blocker %s)", async (another) => {
+    const snapshot = savedSnapshot();
+    const inspect = vi.fn().mockResolvedValue({
+      ...snapshot, readinessState: "repair_required",
+      readinessBlockers: [
+        { pluginId: snapshot.agentPluginId, phase: "runtime", code: "sequential_default_missing" },
+        ...(another ? [{ pluginId: snapshot.agentPluginId, phase: "runtime", code: "runtime_not_loaded" }] : []),
+      ],
+    });
+    const apply = vi.fn();
+    const [request, open] = createSignal<number>();
+    mountWizard({ operations: onboardingOperations({ inspectOnboarding: inspect, applyOnboarding: apply }),
+      get openRequest() { return request(); } });
+
+    await waitFor(() => inspect.mock.calls.length === 1);
+    expect(document.querySelector(".onboarding")).toBeNull();
+    open(1);
+    await waitFor(() => document.body.textContent?.includes("Setup needs attention"));
+    expect(document.body.textContent?.includes("No default Agent profile is set")).toBe(!another);
+    expect(document.body.textContent?.includes("plugin runtimes need repair")).toBe(another);
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   test("explicit setup still explains immutable plugin drift that requires repair", async () => {
     const configured: OnboardingSnapshot = {
       ...onboardingSnapshot(),

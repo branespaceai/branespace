@@ -29,6 +29,7 @@ describe("SystemPluginsPanel dense inventory projection", () => {
   test.each([
     ["enabled", { installed: true, enabled: true }, null, "Ready to activate", "accent", "attention", "Ready to activate"],
     ["disabled", { installed: true, enabled: false }, null, "Disabled", "muted", "rest", "Disabled"],
+    ["unavailable without preflight", { installed: true, enabled: false, sourceDiscovered: false, sourceVersion: null, sourceManifestDigest: null, preflightState: "skipped" }, null, "Source unavailable", "warning", "attention", "Source unavailable"],
     ["blocked", { installed: true, enabled: true, preflightState: "blocked" }, null, "Can't activate yet", "warning", "attention", "Can't activate yet"],
     ["activated without runtime", { installed: true, activated: true }, null, "Waiting for reconnect", "warning", "attention", "Waiting for reconnect"],
     ["unreadable activation", { installed: true }, "Unavailable", "Activation unknown", "muted", "attention", "Activation unknown"],
@@ -52,6 +53,33 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     const statusChip = document.body.querySelector(".plugin-detail-dialog .plugin-status-chip");
     expect(statusChip?.textContent).toBe(chip);
     expect(statusChip?.getAttribute("data-group") ?? null).toBe(group);
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["source_manifest_conflict", "Source conflict"],
+    ["source_manifest_missing", "Source missing"],
+  ] as const)("guides review of %s without changing the installed plugin", (code, label) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const onAction = vi.fn();
+    const entry: PluginLifecycleProjection = {
+      ...plugin(0, { installed: true, enabled: true }),
+      sourceDiscovered: false, sourceVersion: null, sourceManifestDigest: null,
+      preflightState: "blocked", preflightBlockers: [{ code, detail: "Source unavailable" }],
+    };
+    renderPanel(host, { ...inventory([entry]), sourceConflictCount: 1 }, onAction);
+    expect(host.querySelector(".plugin-card .plugin-status")?.textContent).toBe(label);
+    buttonByAriaLabel(host, "Open details for Plugin 0").click();
+    const details = document.querySelector(".plugin-detail-dialog")!;
+    expect(details.querySelector(".plugin-status-chip")?.textContent).toBe(label);
+    if (code === "source_manifest_conflict") {
+      expect(details.textContent).toContain("extra plugin folders");
+      expect(details.textContent).toContain("Leave bundled and Registry files in place");
+      expect(details.textContent).toContain("newer than the bundled version");
+    } else {
+      expect(details.textContent).toContain("Restore this plugin in its configured source location");
+    }
     expect(onAction).not.toHaveBeenCalled();
   });
 

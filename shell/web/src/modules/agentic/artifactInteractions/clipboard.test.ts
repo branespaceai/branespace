@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import type { AgenticViewOperations, LocalArtifactImportOutcome } from "../../../contracts/agents/agentic";
 import { functionToolOperations, CONVERSATION_TOOL_PROFILE } from "../../../../test-support/functionToolConversation";
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
+import { toolAuthority, toolSequentialCatalog } from "../interactionFixtures/profiles.test.fixture";
 import { completedArtifactImport } from "../interactionFixtures/sessions.test.fixture";
 import { deferred, mockObjectUrls, queryButton, waitFor } from "../interactionFixtures/browser.test.fixture";
 
@@ -82,6 +83,55 @@ describe("Composer clipboard attachments", () => {
       { content: files[1], displayName: "data.bin", mediaType: "application/octet-stream" },
     ]);
     expect(host.textContent).toContain("2 files were stored locally");
+  });
+
+  test.each(["active", "revoked"])("uses the %s focus result when a second file finishes importing", async state => {
+    const finishImport = deferred<void>();
+    const finishInspection = deferred<void>();
+    let imports = 0;
+    let returning = false;
+    try {
+      const { host, operations } = await renderAgentic({
+        listSequentialCompositionPresets: async () => toolSequentialCatalog(),
+        importLocalArtifact: vi.fn(async ({ input }) => {
+          const outcome = completedArtifactImport(input.content);
+          if (++imports === 1) return outcome;
+          await finishImport.promise;
+          return { ...outcome, artifact: { ...outcome.artifact!, artifactId: "second-artifact", versionId: "second-version" } };
+        }),
+        inspectModelOnlyRunAuthority: vi.fn(async ({ selection }) => {
+          if (returning) await finishInspection.promise;
+          return toolAuthority("inspect", selection.executionProfile, {
+            leaf_model: "active", conversation_history: "active", memory_retention: "active",
+            memory_embedding: returning && state === "revoked" ? "revoked" : "active",
+            image_generation: "active", web_search: "active",
+          });
+        }),
+      });
+      const draft = host.querySelector("textarea")!;
+      const send = queryButton(host, "Send")!;
+      draft.value = "Keep the draft";
+      draft.dispatchEvent(new Event("input", { bubbles: true }));
+      paste(draft, [new File(["one"], "first.txt")]);
+      await waitFor(() => host.querySelector(".agentic-attachment-item") !== null && !send.disabled);
+      paste(draft, [new File(["two"], "second.txt")]);
+      returning = true;
+      window.dispatchEvent(new Event("blur"));
+      window.dispatchEvent(new Event("focus"));
+      expect(operations.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(3);
+      finishImport.resolve();
+      await waitFor(() => host.querySelectorAll(".agentic-attachment-item").length === 2);
+      expect(send.disabled).toBe(true);
+      finishInspection.resolve();
+      await waitFor(() => host.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden === true);
+      expect(send.disabled).toBe(state === "revoked");
+      if (state === "revoked") expect(host.textContent).toContain("Memory embedding is revoked");
+      expect(draft.value).toBe("Keep the draft");
+      expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    } finally {
+      finishImport.resolve();
+      finishInspection.resolve();
+    }
   });
 
   test.each([null, []] as const)("leaves text-only or missing clipboard data to native paste (%#)", async (files) => {

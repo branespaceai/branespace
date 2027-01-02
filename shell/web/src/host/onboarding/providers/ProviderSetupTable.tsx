@@ -256,6 +256,13 @@ export function OllamaSetupPanel(props: {
     props.useModels(plan.inference_model, plan.embedding_model);
   }
   const size = (bytes: number) => bytes === 0 ? "already available" : downloadSize(bytes);
+  const modelSize = (bytes: number) => {
+    const current = status();
+    if (current?.state === "review" && current.plan?.runtime_state === "installed") {
+      return `possible download · ${downloadSize(bytes > 0 ? bytes : -1)}`;
+    }
+    return size(bytes);
+  };
 
   const currentRequest = (generation: number) => !disposed && generation === requestGeneration;
   function beginRequest() {
@@ -358,8 +365,8 @@ export function OllamaSetupPanel(props: {
           <Show when={plan().runtime_state === "ready"}><p>Use existing Ollama {plan().runtime_version}</p></Show>
           <p class="br-caption">Location: <code>{plan().runtime_path || plan().install_path}</code></p>
           <Show when={plan().asset_url}><p class="br-caption">Official release: <code>{plan().asset_url}</code></p><p class="br-caption">SHA-256: <code>{plan().asset_sha256}</code></p></Show>
-          <p>Inference: {plan().inference_model} · {size(plan().inference_bytes)}</p>
-          <p>Embeddings: {plan().embedding_model} · {size(plan().embedding_bytes)}</p>
+          <p>Inference: {plan().inference_model} · {modelSize(plan().inference_bytes)}</p>
+          <p>Embeddings: {plan().embedding_model} · {modelSize(plan().embedding_bytes)}</p>
           <p class="br-caption">Free space in the home directory: {downloadSize(plan().free_disk_bytes)}. Downloads need additional temporary space. Models use the local Ollama model directory. The runtime may keep running after Branespace closes.</p>
           <Show when={plan().native_approval_required}><p>The official Windows installer will open. It may add Ollama to your user PATH and start its app. Complete its prompts before continuing.</p></Show>
           <Show when={plan().platform === "unsupported" || plan().runtime_state === "needs_attention"}><p role="alert">This installation needs attention. Install or repair Ollama using its official installer, then check again.</p></Show>

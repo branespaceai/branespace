@@ -2,13 +2,15 @@ import type { SkillDescriptor, SkillOperations } from "../../../contracts/agents
 
 export interface SkillToken { start: number; end: number; marker: "$" | "/"; query: string }
 
+const DOLLAR_AMOUNT = /^\d+(?:\.\d*)?(?:[kmbt]|[mbt]n)?$/i;
+
 export function skillToken(text: string, caret: number): SkillToken | undefined {
   const before = text.slice(0, caret);
   const match = /(?:^|\s)(\$|\/)([a-z0-9_.:-]*)$/i.exec(before);
   if (!match) return;
   const start = caret - match[2]!.length - 1;
   if (match[1] === "/" && text.slice(0, start).trim()) return;
-  if (match[1] === "$" && /^\d+(?:\.\d*)?$/.test(match[2]!)) return;
+  if (match[1] === "$" && (DOLLAR_AMOUNT.test(match[2]!) || /^[A-Z_][A-Z0-9_]*$/.test(match[2]!))) return;
   // Do not suggest invocations inside fenced or inline code.
   let fence = "";
   const prose: string[] = [];
@@ -44,7 +46,8 @@ export function bindSkillMentions(goal: HTMLTextAreaElement, operations: Pick<Sk
   function choose(skill: SkillDescriptor) {
     const token = skillToken(goal.value, goal.selectionStart);
     if (!token) return;
-    const name = catalog.filter((entry) => entry.name === skill.name).length === 1 ? skill.name : skill.id;
+    const amount = token.marker === "$" && DOLLAR_AMOUNT.test(skill.name);
+    const name = !amount && catalog.filter((entry) => entry.name === skill.name).length === 1 ? skill.name : skill.id;
     goal.setRangeText(`${token.marker}${name} `, token.start, token.end, "end");
     goal.dispatchEvent(new Event("input", { bubbles: true }));
     hide(); goal.focus();

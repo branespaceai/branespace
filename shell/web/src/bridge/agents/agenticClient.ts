@@ -715,11 +715,21 @@ async function changeModelOnlyRunAuthority(
 ): Promise<ModelOnlyRunAuthority> {
   const exact = validateAuthoritySelection(selection);
   const body = authorityRequestBody(exact);
+  let basicTarget: AgentRunAuthorityGrantKind | undefined;
   if (operation === "revoke" && isToolAuthoritySelection(exact)) {
     if (!isAgentRunAuthorityGrantKind(grantKind)) {
       throw new TypeError("A v2 authorization revoke requires one exact grant kind.");
     }
     body.grant_kind = grantKind;
+  } else if (operation === "revoke" && exact.presetId !== undefined) {
+    // The Basic composer’s existing revoke action targets conversation context only.
+    basicTarget = grantKind === undefined ? "conversation_history" : grantKind;
+    if (exact.expectedCompactionScopeDigest === undefined ||
+        (basicTarget !== "leaf_model" && basicTarget !== "conversation_history" &&
+         basicTarget !== "context_compaction" && basicTarget !== "compaction_summary")) {
+      throw new TypeError("Review the exact Basic profile permission before revoking it.");
+    }
+    body.grant_kind = basicTarget;
   } else if (grantKind !== undefined) {
     throw new TypeError("Legacy authorization requests do not accept a grant kind.");
   }
@@ -732,7 +742,12 @@ async function changeModelOnlyRunAuthority(
     operation === "grant"
       ? await client.put("/api/v1/agent-runs/model-authority", request)
       : await client.delete("/api/v1/agent-runs/model-authority", request);
-  return parseModelOnlyRunAuthority(value, exact, operation);
+  const authority = parseModelOnlyRunAuthority(value, exact, operation);
+  if (basicTarget && authority.requiredGrants.find(grant => grant.kind === basicTarget)?.state !==
+      (authority.grantFound ? "revoked" : "missing")) {
+    throw new TypeError("Basic profile permission revocation was not confirmed.");
+  }
+  return authority;
 }
 
 function isAgentRunAuthorityGrantKind(

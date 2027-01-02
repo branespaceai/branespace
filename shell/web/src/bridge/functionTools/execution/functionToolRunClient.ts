@@ -4,8 +4,7 @@ import type { ScheduledPresentationVault } from "../scheduling/scheduledPresenta
 import type { AgenticViewAttribution } from "../../../contracts/agents/agentic";
 import type { RoutingConversationOperations } from "../../../contracts/routing/routingRuns";
 import { createRoutingConversationOperations } from "../../routing/routingRunClient";
-import { FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
-import { FunctionToolPreparationStorageBusyError } from "../../../contracts/functionTools/functionToolRuns";
+import type { FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
 import type {
   FunctionToolConversationOperations,
   FunctionToolDecisionState,
@@ -24,7 +23,7 @@ import type {
   WebShellPresenterProof,
 } from "../../../presenter/presenterProof";
 import { ApiClientError } from "../../transport/apiClient";
-import { isProfileToolsChangedHttp, PROFILE_TOOLS_CHANGED_HTTP } from "../profiles/functionToolProfileErrors";
+import { submissionRefusal, SUBMISSION_REFUSAL_HTTP } from "./functionToolSubmissionErrors";
 import { buildAgentSessionAttachmentRequest, parseAgentSessionTurnSubmission } from "../../agents/agentSessionClient";
 import {
   requireExactRecord,
@@ -107,12 +106,6 @@ interface PendingSubmission {
 }
 
 const MAX_TURNS = 16;
-function submissionRefusal(error: unknown) {
-  if (isProfileToolsChangedHttp(error)) return new FunctionToolProfileToolsChangedError();
-  if (error instanceof ApiClientError && error.kind === "http" && error.status === 503 &&
-    error.detailCode === "profile_preparation_storage_busy") return new FunctionToolPreparationStorageBusyError();
-}
-
 const DEFINITE_REQUEST_REJECTIONS = [400, 401, 403, 404, 409, 413, 422];
 const INITIAL_DECISION_STATES = [
   "pending", "rejected", "initialized", "denied", "expired",
@@ -404,7 +397,7 @@ export function createFunctionToolConversationHost(
                 signal: options.signal,
                 headers: requestHeaders,
                 maxResponseBytes: 2_097_152,
-                errorDetails: {409:["profile_tools_changed","app_history_review_required"], 503:["profile_preparation_storage_busy"]},
+                errorDetails: { ...SUBMISSION_REFUSAL_HTTP, 409: [...SUBMISSION_REFUSAL_HTTP[409], "app_history_review_required"] },
                 body: grant ? {...request.body, app_document_grant:grant} : request.body,
               },
             ), options.signal);
@@ -469,7 +462,7 @@ export function createFunctionToolConversationHost(
                 signal: options.signal,
                 headers: { ...headers(), "Idempotency-Key": pending.nonce },
                 maxResponseBytes: 2_097_152,
-                errorDetails: { ...PROFILE_TOOLS_CHANGED_HTTP, 503: ["profile_preparation_storage_busy"] },
+                errorDetails: SUBMISSION_REFUSAL_HTTP,
               },
             ), options.signal);
             currentSubmission(pending);

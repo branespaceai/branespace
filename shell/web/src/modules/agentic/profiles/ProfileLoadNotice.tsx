@@ -18,6 +18,7 @@ export interface ProfileLoadNoticeControl {
   show(title: string, message: string): void;
   clear(): void;
   showProfileIssue(title: string, detail?: string | null): void;
+  showSetup(context: "document" | "conversation"): void;
   clearProfileIssue(): void;
   setToolRecovery(notice?: ToolRecoveryNotice): void;
   setShellReview(notice?: ShellReviewNotice): void;
@@ -34,7 +35,7 @@ export function createProfileLoadNotice(
   element.className = "agentic-profile-load-notice";
   element.hidden = true;
   const [notice, setNotice] = createSignal<{ title: string; message: string }>();
-  const [profileIssue, setProfileIssue] = createSignal<{ title: string; detail?: string | null }>();
+  const [profileIssue, setProfileIssue] = createSignal<{ title: string; detail?: string | null; setup?: "document" | "conversation" }>();
   const [toolRecovery, setToolRecovery] = createSignal<ToolRecoveryNotice>();
   const [shellReview, setShellReview] = createSignal<ShellReviewNotice>();
   const [loading, setLoading] = createSignal(false);
@@ -75,8 +76,14 @@ export function createProfileLoadNotice(
       )}</Show>
       <Show when={visibleIssue()} keyed>{issue => (
         <UiAlert severity="warning" role="status" title={issue.title} class="agentic-profile-issue">
-          Review this profile in{" "}
-          {profilesLink("Settings → Profiles")} or choose another.
+          <Show when={issue.setup === "conversation"}>
+            Review {profilesLink("Settings → Profiles")} or open System → Settings → Onboarding Wizard to check your setup.
+          </Show>
+          <Show when={!issue.setup}>Review this profile in {profilesLink("Settings → Profiles")} or choose another.</Show>
+          <Show when={issue.setup === "document"}>
+            In {profilesLink("Settings → Profiles")}, create or edit an Agent. Open Tools &amp; connections → Browse tools → Conversation inputs
+            and confirm Unified. You can leave all tools unselected. For existing tool profiles, use Agent &amp; model → Input support.
+          </Show>
           {issueDetails()}
         </UiAlert>
       )}</Show>
@@ -96,6 +103,11 @@ export function createProfileLoadNotice(
     show(title, message) { setNotice({ title, message }); },
     clear() { setNotice(undefined); },
     showProfileIssue(title, detail) { setProfileIssue({ title, detail }); },
+    showSetup(setup) {
+      setProfileIssue({ setup, title: setup === "document"
+        ? "This document needs an Agent profile with “Unified tools, text and files”."
+        : "No profiles are available for this conversation." });
+    },
     clearProfileIssue() { setProfileIssue(undefined); },
   };
 }

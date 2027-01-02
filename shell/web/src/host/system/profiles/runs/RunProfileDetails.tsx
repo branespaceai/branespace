@@ -82,6 +82,7 @@ export function ProfileDetails(props: {
   readonly functionTools?: FunctionToolProfileOperations;
   readonly grants?: FunctionToolGrantOperations;
   readonly onGrantBusyChange?: (busy: boolean) => void;
+  readonly onPermissionsChanged?: () => void;
   readonly runControls?: RunRequestControlsSource;
   readonly onOpenRunControls?: () => void;
   readonly onOpenConnectionTools?: (target: NonNullable<FunctionToolCatalogReadinessError["target"]>) => void;
@@ -106,7 +107,12 @@ export function ProfileDetails(props: {
   const providerUpdate = () => startedGrant() === reviewKey() ? undefined : props.providerUpdate;
   let setupSequence = 0;
   let setupRequest: AbortController | undefined;
-  onCleanup(() => { setupSequence += 1; setupRequest?.abort(); });
+  onCleanup(() => {
+    setupSequence += 1;
+    setupRequest?.abort();
+    // Recheck the open composer even if a grant's confirmation was lost.
+    if (startedGrant()) props.onPermissionsChanged?.();
+  });
   async function openConnectionTools(target: NonNullable<FunctionToolCatalogReadinessError["target"]>) {
     const profile = props.profile;
     const operations = props.functionTools;

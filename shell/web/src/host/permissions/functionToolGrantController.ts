@@ -221,7 +221,9 @@ export function createFunctionToolGrantController(props: {
     const capturedControls = reviewedControls;
     if (!operations || !source || !captured || !writable()) return;
     if (requirement && (!revocable() || !captured.requirements.includes(requirement) ||
-      requirement.grantStatus !== "active" || requirement.grantRevision === null)) return;
+      (requirement.grantStatus !== "active" && requirement.grantStatus !== "historical") ||
+      requirement.grantRevision === null)) return;
+    if (!requirement && captured.requirements.some(item => item.grantStatus === "historical")) return;
     setAuthorizationConfirmed(false);
     const profile = props.profile;
     const expected = ++generation;
@@ -240,6 +242,7 @@ export function createFunctionToolGrantController(props: {
         const fresh = await readReview(operations, profile, saved, expected, active);
         if (!fresh || !current(expected, active)) return;
         selected = fresh;
+        if (selected.requirements.some(item => item.grantStatus === "historical")) return;
         if (selected.requirements.every((item) => item.grantStatus === "active")) {
           setNotice({ severity: "info", text: "These permissions are already allowed." });
           return;

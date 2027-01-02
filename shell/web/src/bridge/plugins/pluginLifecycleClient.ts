@@ -155,6 +155,7 @@ function parseMutationResult(
       "enabled",
       "changed",
       "runtime_reconciliation",
+      ...(Object.hasOwn(record, "managed_skill_manifest_digest") ? ["managed_skill_manifest_digest"] : []),
     ]);
     requireString(record.name);
     const version = requireString(record.version);
@@ -178,7 +179,9 @@ function parseMutationResult(
       record.runtime_reconciliation,
     );
     // Core can remove an inactive installation without replacing the mounted generation.
-    if (operation !== "uninstall") requireReconciliationCoherence(changed, runtimeReconciliation);
+    const inactiveRemoval = operation === "uninstall" && expectedPlugin.lifecycleState !== "enabled" && !expectedPlugin.runtimeLoaded;
+    const skill = verifiedSkillChange(record, expectedPlugin, changed);
+    if (!inactiveRemoval || skill) requireReconciliationCoherence(changed && !skill, runtimeReconciliation);
     return {
       operation,
       pluginId,
@@ -236,6 +239,7 @@ function parseMutationResult(
     "failure_code",
     "failure_detail",
     "runtime_reconciliation",
+    ...(Object.hasOwn(record, "managed_skill_manifest_digest") ? ["managed_skill_manifest_digest"] : []),
   ]);
   requireString(record.name);
   const version = requireString(record.version);
@@ -264,10 +268,11 @@ function parseMutationResult(
   const runtimeReconciliation = requireRuntimeReconciliation(
     record.runtime_reconciliation,
   );
-  requireReconciliationCoherence(
-    activated && !alreadyActivated,
-    runtimeReconciliation,
+  const changed = activated && !alreadyActivated;
+  const skill = verifiedSkillChange(
+    record, expectedPlugin, changed && runtimeArtifactRevision !== null && expectedPlugin.lifecycleState === "enabled",
   );
+  requireReconciliationCoherence(changed && !skill, runtimeReconciliation);
   if (
     (failureCode === null) !== (failureDetail === null) ||
     (activated &&
@@ -299,6 +304,25 @@ function parseMutationResult(
     failureCode,
     failureDetail,
   };
+}
+
+// Only the lifecycle writer can attest to the reviewed manifest being code-free.
+// A plugin name, an unloaded runtime or a lost response conveys no such evidence.
+function verifiedSkillChange(
+  record: Record<string, unknown>,
+  plugin: PluginLifecycleMutationOptions["plugin"],
+  changed: boolean,
+): boolean {
+  if (!Object.hasOwn(record, "managed_skill_manifest_digest")) return false;
+  const digest = requireNullableDigest(record.managed_skill_manifest_digest);
+  if (
+    !changed || !/^local[.]skills[.]s[0-9a-f]{32}$/.test(plugin.pluginId) || plugin.runtimeLoaded ||
+    !plugin.installed || !plugin.sourceDiscovered || plugin.sourceVersion !== plugin.lifecycleVersion ||
+    digest === null || digest !== plugin.sourceManifestDigest
+  ) {
+    throw new TypeError("Managed skill receipt does not match the reviewed release.");
+  }
+  return true;
 }
 
 function requireRecord(value: unknown): Record<string, unknown> {

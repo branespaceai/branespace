@@ -187,6 +187,10 @@ describe("spatial fact builders", () => {
         grantState: "active",
       },
     ]);
+    expect(spatialProviderBodies(undefined, profile, {
+      ...review,
+      requirements: [{ ...search, grantStatus: "historical", grantRevision: 7 }],
+    })).toMatchObject([{ role: "web_search", grantState: "missing" }]);
     // Native roles the profile leaves unbound and tool destinations add no body.
     expect(
       spatialProviderBodies(undefined, GRANT_PROFILE, review).map((body) => body.role),

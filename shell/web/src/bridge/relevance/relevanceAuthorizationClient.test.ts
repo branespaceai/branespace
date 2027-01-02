@@ -347,7 +347,10 @@ describe("trusted relevance-authorization bridge", () => {
 
     await expect(
       operations.grantRelevanceAuthorization(options),
-    ).rejects.toMatchObject({ outcome: "conflict" });
+    ).rejects.toMatchObject({
+      outcome: "conflict",
+      message: "There is a permission conflict. Refresh the permission details before deciding again.",
+    });
     await expect(
       operations.grantRelevanceAuthorization(options),
     ).rejects.toMatchObject({ outcome: "outcome_unknown" });

@@ -42,6 +42,7 @@ export function FunctionToolGrantPanel(props: {
   createEffect(() => props.onBusyChange?.(controller.mutating() || consentBusy()));
   onCleanup(() => { disposed = true; props.onBusyChange?.(false); });
   const pending = () => controller.review()?.requirements.filter((item) => item.grantStatus !== "active") ?? [];
+  const hasHistorical = () => pending().some(item => item.grantStatus === "historical");
   const allowed = () => controller.review()?.requirements.filter((item) => item.grantStatus === "active") ?? [];
   const memoryDisclosure = () => {
     const requirements = controller.review()?.requirements;
@@ -154,7 +155,10 @@ export function FunctionToolGrantPanel(props: {
           <p>Configured embedding model: <code>{memory().embedding.destination}</code>. Retained memories and future recall queries may be sent here for embedding. Data sharing: {memory().embedding.dataEgressClass.replaceAll("_", " ")}. Future recall can require query embedding even if this Memory scope has no retained memories yet. These configured model permissions alone do not authorize that future flow; it must also match this Profile’s context permission.</p>
         </div>}
       </Show>
-      <Show when={item.grantStatus === "active"}>
+      <Show when={item.grantStatus === "historical"}>
+        <p>Saved before restore. This permission no longer grants access.</p>
+      </Show>
+      <Show when={item.grantStatus === "active" || item.grantStatus === "historical"}>
         <Button variant="danger-quiet"
           class="system-action system-action--danger"
           type="button"
@@ -167,13 +171,13 @@ export function FunctionToolGrantPanel(props: {
   );
   const Actions = () => <div class="function-tool-grants__actions">
     <Show when={controller.notice()}>{(notice) => <UiAlert role="status" severity={controller.authorizationConfirmed() ? "success" : notice().severity}>{notice().text}</UiAlert>}</Show>
-    <Show when={controller.expired() && pending().length > 0}><p class="system-muted">Permissions will be checked again when you allow them.</p></Show>
+    <Show when={controller.expired() && pending().length > 0 && !hasHistorical()}><p class="system-muted">Permissions will be checked again when you allow them.</p></Show>
     <div class="function-tool-grants__action-row">
       <Show when={props.onReturn}>
         <Button ref={returnButton} variant={complete() ? "primary" : "quiet"} type="button" disabled={controller.mutating() || consentBusy()} onClick={() => props.onReturn?.()}>{props.returnLabel ?? "Back to conversation"}</Button>
       </Show>
-      <Show when={pending().length > 0} fallback={
-        <Show when={!complete()}>
+      <Show when={pending().length > 0 && !hasHistorical()} fallback={
+        <Show when={!complete() && !hasHistorical()}>
           <UiAsyncButton variant={(controller.toolsChanged() && props.onReviewTools) || (controller.catalogTarget() && props.onOpenConnectionTools) ? "quiet" : "primary"} class="system-action function-tool-grants__review" disabled={!canReview()} onClick={reviewAccess}>
             {controller.reading() ? readingLabel() : props.availableAtLastCheck ? "View permissions" : "Review current permissions"}
           </UiAsyncButton>
@@ -204,7 +208,7 @@ export function FunctionToolGrantPanel(props: {
       </Show>
       <Show when={!props.availableAtLastCheck}><ol class="function-tool-grants__steps" aria-label="Permission review steps">
         <li aria-current={!controller.review() && !complete() ? "step" : undefined}><span>1</span>Review access</li>
-        <li aria-current={controller.review() && !complete() ? "step" : undefined}><span>2</span>Allow permissions</li>
+        <li aria-current={controller.review() && !complete() ? "step" : undefined}><span>2</span>{hasHistorical() ? "Review saved permissions" : "Allow permissions"}</li>
         <li aria-current={complete() ? "step" : undefined}><Icon name="check" />Done</li>
       </ol></Show>
       <div class="function-tool-grants__heading">
@@ -231,7 +235,12 @@ export function FunctionToolGrantPanel(props: {
         <Show when={pending().length > 0} fallback={<p class="function-tool-grants__ready" role="status">All {allowed().length} permissions are allowed. You can return to your conversation.</p>}>
           <div class="function-tool-grants__pending">
             <p><strong>{pending().length === 1 ? "1 permission needs your approval" : `${pending().length} permissions need your approval`}</strong></p>
-            <p class="system-muted">These cover model, conversation and tool access. One tool can need more than one permission. Review the listed access, then allow it with one action below.</p>
+            <Show when={hasHistorical()} fallback={
+              <p class="system-muted">These cover model, conversation and tool access. One tool can need more than one permission. Review the listed access, then allow it with one action below.</p>
+            }>
+              <p>Review and revoke each saved permission before allowing access again. Revocation affects all profiles and tasks that share that permission. Check permissions again after each change.</p>
+              <Show when={controller.expired()}><p role="status">This review expired. Refresh status before revoking a permission.</p></Show>
+            </Show>
             <ul class="function-tool-grants__requirements" aria-label="Permissions needing approval">
               <For each={pending()}>{requirementRow}</For>
             </ul>

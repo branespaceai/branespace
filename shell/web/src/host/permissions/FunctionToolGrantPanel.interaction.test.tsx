@@ -573,6 +573,77 @@ describe("Profile permission review", () => {
     expect(operations.revokeFunctionToolGrant).not.toHaveBeenCalled();
   });
 
+  test("keeps historical permissions pending until each is explicitly revoked and reviewed", async () => {
+    const { host, operations } = fixture();
+    const restored = (revoked: number): FunctionToolGrantReview => ({
+      ...GRANT_REVIEW,
+      requirements: GRANT_REVIEW.requirements.map((item, index) => index < 2 ? {
+        ...item, grantStatus: index < revoked ? "revoked" : "historical",
+        grantRevision: 41 + index + Number(index < revoked),
+      } : item),
+    });
+    for (const [index, label] of ["Use the selected model", "Share conversation context"].entries()) {
+      operations.inspectFunctionToolGrants.mockResolvedValueOnce(restored(index));
+      reviewButton(host).click();
+      await flush();
+      expect(host.textContent).toContain("4 permissions need your approval");
+      expect(host.textContent).toContain("This permission no longer grants access.");
+      expect(authorizeButton(host)).toBeNull();
+      button(host, `Revoke ${label} for all exact grant dependents`).click();
+      await flush();
+      expect(operations.revokeFunctionToolGrant).toHaveBeenLastCalledWith(expect.objectContaining({
+        requirementId: GRANT_REVIEW.requirements[index]!.requirementId, expectedGrantRevision: 41 + index,
+      }));
+    }
+    operations.inspectFunctionToolGrants.mockResolvedValueOnce(restored(2));
+    reviewButton(host).click();
+    await flush();
+    expect(operations.revokeFunctionToolGrant).toHaveBeenCalledTimes(2);
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    expect(authorizeButton(host).disabled).toBe(false);
+  });
+
+  test("a fresh historical requirement replaces the Allow action before dispatch", async () => {
+    const { host, operations } = fixture();
+    reviewButton(host).click();
+    await flush();
+    operations.inspectFunctionToolGrants.mockResolvedValueOnce({
+      ...GRANT_REVIEW,
+      requirements: GRANT_REVIEW.requirements.map((item, index) => index ? item : {
+        ...item, grantStatus: "historical", grantRevision: 41,
+      }),
+    });
+    authorizeButton(host).click();
+    await flush();
+    expect(authorizeButton(host)).toBeNull();
+    expect(host.textContent).not.toContain("choose Allow again");
+    expect(host.textContent).toContain("This permission no longer grants access.");
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
+  test("explains an expired historical review before revocation", async () => {
+    vi.useFakeTimers();
+    const { host, operations } = fixture();
+    operations.inspectFunctionToolGrants.mockResolvedValue({
+      ...GRANT_REVIEW,
+      requirements: GRANT_REVIEW.requirements.map((item, index) => ({
+        ...item, grantStatus: "historical", grantRevision: 41 + index,
+      })),
+    });
+    reviewButton(host).click();
+    await flush();
+    await vi.advanceTimersByTimeAsync(61_000);
+    const revoke = () => button(host, "Revoke Use the selected model for all exact grant dependents");
+    expect(revoke().disabled).toBe(true);
+    expect(host.textContent).toContain("This review expired");
+    expect(authorizeButton(host)).toBeNull();
+    reviewButton(host).click();
+    await flush();
+    expect(revoke().disabled).toBe(false);
+    expect(operations.revokeFunctionToolGrant).not.toHaveBeenCalled();
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
   test("revokes the selected shared grant with its observed revision", async () => {
     const { host, operations } = fixture();
     operations.inspectFunctionToolGrants.mockResolvedValue(ACTIVE_GRANT_REVIEW);

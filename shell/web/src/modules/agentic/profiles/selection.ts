@@ -1,6 +1,6 @@
 import { RoutingProfileSelection, routingSelectionValue } from "../routing/profiles";
 import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
-import type { AgentRunAuthorityGrantKind, AgenticViewOperations, AgentSessionTurn, ComputerShellReview, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ModelOptionCatalog, ProviderAccountModel } from "../../../contracts/agents/agentic";
+import type { AgentRunAuthorityGrantKind, AgenticViewOperations, AgentSessionTurn, ComputerShellReview, ModelOnlyRunAuthority, ModelOptionCatalog, ProviderAccountModel } from "../../../contracts/agents/agentic";
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import type { SequentialCompositionPreset, WindowsShellProfile } from "../../../contracts/onboarding/onboarding";
@@ -47,6 +47,7 @@ export interface ProfileSelectionOptions {
   readonly attachmentCount: () => number;
   readonly abortControlsCheck: () => void;
   readonly onChange: () => void;
+  readonly onAuthorityChanged?: () => void;
   readonly onLoaded: () => void;
   readonly getRunControls?: () => RunRequestControls | undefined;
   readonly onOpenProfileDetails?: OpenFunctionToolProfileDetails;
@@ -72,8 +73,9 @@ export class ProfileSelectionController {
   #authoritySequence = 0;
   #shellReadSequence = 0;
   #authorityRefreshDeferred = false;
+  #authorityResponseUncertain = false;
   #profileLoadingSequence = 0;
-  #profileLoading = true;
+  #profileLoading: "selection" | "authority" | undefined = "selection";
   #profileRefreshRequested = true;
   #requestedPreferredPresetId: string | undefined;
   #authorityChanging = false;
@@ -106,7 +108,8 @@ export class ProfileSelectionController {
   get selectedModelId(): string | undefined { return this.#selectedModelId; }
   get authority(): ModelOnlyRunAuthority | undefined { return this.#authority; }
   get authorityProfileRepairRequired(): boolean { return this.#authorityProfileRepairRequired; }
-  get loading(): boolean { return this.#profileLoading; }
+  get loading(): boolean { return this.#profileLoading !== undefined; }
+  get selectingProfile(): boolean { return this.#profileLoading === "selection"; }
   get authorityChanging(): boolean { return this.#authorityChanging; }
   get shellReviewNeeded(): boolean { return this.#shellState !== "not_required" && this.#shellState !== "selected"; }
   get commandsOff(): boolean { return this.#shellState === "disabled"; }
@@ -124,10 +127,12 @@ export class ProfileSelectionController {
   }
 
   refreshDeferredAuthorityWhenIdle(): void {
-    if (this.#authorityRefreshDeferred && (!this.options.hasActiveTurn() || this.options.canQueuePrompt?.())) {
-      this.#authorityRefreshDeferred = false;
-      void this.refreshAuthority();
-    }
+    if (!this.#authorityRefreshDeferred || this.#disposed || !this.options.isActive() ||
+        this.#profileLoading || this.#authorityChanging) return;
+    // A non-queueable Run keeps its accepted context until completion.
+    if (this.options.hasActiveTurn() && !this.options.canQueuePrompt?.()) return;
+    this.#authorityRefreshDeferred = false;
+    void this.refreshAuthority();
   }
 
   runControlsChanged(): void {
@@ -144,17 +149,20 @@ export class ProfileSelectionController {
     this.#elements = undefined;
   }
 
-  private beginProfileLoading(label: string): number {
+  private beginProfileLoading(label: string, kind: "selection" | "authority" = "selection"): number {
     const sequence = ++this.#profileLoadingSequence;
-    this.#profileLoading = true;
+    this.#profileLoading = kind;
     this.updateProfileLoading(sequence, label);
     this.options.onChange();
     return sequence;
   }
 
   startRequestedRefresh(): void {
+    if (!this.#profileRefreshRequested) {
+      this.refreshDeferredAuthorityWhenIdle();
+      return;
+    }
     if (
-      !this.#profileRefreshRequested ||
       !this.options.isActive() ||
       this.#elements === undefined ||
       this.#disposed
@@ -183,11 +191,12 @@ export class ProfileSelectionController {
     if (elements === undefined || sequence !== this.#profileLoadingSequence) {
       return;
     }
-    this.#profileLoading = false;
+    this.#profileLoading = undefined;
     elements.profileLoadNotice.setLoading(false);
     setLoadingIndicator(elements.profileLoading, "Loading profiles…", false);
     elements.profileMessage.hidden = !elements.profileMessage.textContent?.trim();
     elements.form.removeAttribute("aria-busy");
+    this.refreshDeferredAuthorityWhenIdle();
     this.options.onChange();
     this.options.onLoaded();
   }
@@ -289,7 +298,8 @@ export class ProfileSelectionController {
       }
       const routers = appOpen ? [] : this.routing.menuOptions;
       if (this.#profileChoices.length === 0 && routers.length === 0 && failures.length > 0) throw failures[0]!.reason;
-      const previousId = this.#selectedProfile?.preset.presetId;
+      const previous = this.#selectedProfile?.preset;
+      const previousId = previous?.presetId;
       const routingId = routers.find(item => item.value === preferredPresetId || item.value === routingSelectionValue(preferredPresetId ?? ""))?.value
         ?? (preferredPresetId === undefined ? this.routing.value : undefined);
       const exactPreferredChoice = this.#profileChoices.find(
@@ -316,7 +326,12 @@ export class ProfileSelectionController {
         preferredDefaultChoice === undefined &&
         preferredCompanionChoices.length > 1;
       let selectedId: string | null | undefined;
-      if (restoreBasic) {
+      if (appOpen) {
+        // A browser preference cannot choose a document recipient. Keep only
+        // the exact profile the user selected in this document.
+        selectedId = previous && this.#profileChoices.some(({ preset }) =>
+          preset.presetId === previous.presetId && preset.revision === previous.revision) ? previous.presetId : null;
+      } else if (restoreBasic) {
         selectedId = chat && chat.preset.presetId === preferredPresetId && this.#profileChoices.includes(chat)
           ? preferredPresetId : null;
       } else if (routingId !== undefined) {
@@ -336,23 +351,27 @@ export class ProfileSelectionController {
       } else {
         selectedId = defaultPresetId;
       }
+      const empty = !this.#profileChoices.length && !routers.length && !failures.length;
       renderPresetCatalog(
         elements,
         this.#profileChoices,
-        selectedId, routers, appOpen ? "Choose a compatible profile" : undefined,
+        selectedId, routers, appOpen ? "Choose a compatible profile" : empty ? "No profiles available" : undefined,
       );
       // A recovered catalog is no longer unavailable while its model/authority
       // checks run. Partial catalog failures remain visible and retryable.
       if (failures.length === 0) elements.profileLoadNotice.clear();
       await this.selectProfile(selectedId ?? "", loadingSequence);
-      if (appOpen && !this.#profileChoices.length && !failures.length)
-        elements.profileMessage.textContent = "Set up an Agent profile with tool support in Settings → Profiles to use this document.";
       if (
         sequence === this.#presetSequence &&
         loadingSequence === this.#profileLoadingSequence &&
         !this.#disposed
       ) {
-        elements.status.textContent = failures.length > 0 ? "Some profiles unavailable" : "Ready";
+        if (empty && (!appOpen || !this.options.appDocument?.aborted)) {
+          elements.profileMessage.textContent = "";
+          elements.profileLoadNotice.showSetup(appOpen ? "document" : "conversation");
+        }
+        elements.status.textContent = failures.length > 0 ? "Some profiles unavailable"
+          : empty && !appOpen ? "No profiles available" : "Ready";
         if (failures.length > 0) {
           elements.profileLoadNotice.show("Some run profiles could not be loaded", queryError(failures[0]!.reason));
         } else {
@@ -411,6 +430,7 @@ export class ProfileSelectionController {
       this.#modelSequence += 1;
       this.#authority = undefined;
       this.#authorityRefreshDeferred = false;
+      this.#authorityResponseUncertain = false;
       this.#authorityProfileRepairRequired = false;
       this.#selectedProfile = this.#profileChoices.find(
         (choice) => choice.preset.presetId === presetId,
@@ -620,7 +640,7 @@ export class ProfileSelectionController {
     this.#authorityRefreshDeferred = false;
     const loadingSequence =
       inheritedLoadingSequence ??
-      this.beginProfileLoading("Checking profile authorization…");
+      this.beginProfileLoading("Checking profile authorization…", "authority");
     const attachmentCount = this.options.attachmentCount();
     const selection = authoritySelection(
       companion,
@@ -637,7 +657,9 @@ export class ProfileSelectionController {
     );
     renderAuthorityPending(
       elements,
-      "Checking this profile’s exact model authorization…",
+      this.#authorityResponseUncertain
+        ? "The command response was uncertain. Reconciling current state from Core…"
+        : "Checking this profile’s exact model authorization…",
     );
     this.options.onChange();
     try {
@@ -649,7 +671,7 @@ export class ProfileSelectionController {
         sequence !== this.#authoritySequence ||
         !this.selectedProfileMatches(profile) ||
         this.#selectedModelId !== modelId ||
-        this.options.attachmentCount() !== attachmentCount ||
+        agentSessionExecutionProfile(sequentialPreset, this.options.attachmentCount()) !== selection.executionProfile ||
         this.#disposed
       ) {
         return;
@@ -657,12 +679,18 @@ export class ProfileSelectionController {
       this.#authority = authority;
       this.#authorityProfileRepairRequired = false;
       renderAuthority(elements, sequentialPreset, authority);
+      if (this.#authorityResponseUncertain) {
+        this.#authorityResponseUncertain = false;
+        elements.authorityStatus.prepend("The current state was reconciled after an uncertain response. ");
+      }
     } catch (error) {
       if (sequence === this.#authoritySequence && !this.#disposed) {
         this.#authority = undefined;
         this.#authorityProfileRepairRequired =
-          authorityInspectionRequiresProfileRepair(error);
-        if (this.#authorityProfileRepairRequired) {
+          !this.#authorityResponseUncertain && authorityInspectionRequiresProfileRepair(error);
+        if (this.#authorityResponseUncertain) {
+          renderAuthorityError(elements, `The command outcome remains unknown. The command was not retried. ${queryError(error)}`);
+        } else if (this.#authorityProfileRepairRequired) {
           renderAuthorityProfileRepairRequired(elements);
         } else {
           renderAuthorityError(elements, queryError(error));
@@ -691,7 +719,8 @@ export class ProfileSelectionController {
       companion === undefined ||
       modelId === undefined ||
       !profileSupportsConversationRun(profile) ||
-      (profile.preset.family === BASIC_FAMILY && (!this.#authority || !completeBasicAuthority(profile.preset, this.#authority))) ||
+      !this.#authority ||
+      (profile.preset.family === BASIC_FAMILY && !completeBasicAuthority(profile.preset, this.#authority)) ||
       this.#authorityChanging ||
       this.options.isRunning() ||
       this.options.isUncertain()
@@ -713,6 +742,7 @@ export class ProfileSelectionController {
     ) {
       return;
     }
+    const reviewed = reviewedAuthoritySelection(selection, this.#authority);
     this.#authorityChanging = true;
     renderAuthorityPending(
       elements,
@@ -722,18 +752,22 @@ export class ProfileSelectionController {
     );
     this.options.onChange();
     const request = this.options.request(QUERY_DEADLINE_MS);
+    const sequence = this.#authoritySequence;
+    let mayHaveChanged = false;
     try {
       const authority = await (operation === "grant"
         ? operations.grantModelOnlyRunAuthority({
-          selection: this.#authority ? reviewedAuthoritySelection(selection, this.#authority) : selection,
+          selection: reviewed,
           signal: request.signal,
         })
         : operations.revokeModelOnlyRunAuthority({
-          selection: this.#authority ? reviewedAuthoritySelection(selection, this.#authority) : selection,
+          selection: reviewed,
           grantKind,
           signal: request.signal,
         }));
+      mayHaveChanged = true;
       if (
+        sequence !== this.#authoritySequence ||
         !this.selectedProfileMatches(profile) ||
         this.#selectedModelId !== modelId ||
         this.options.attachmentCount() !== attachmentCount ||
@@ -744,73 +778,30 @@ export class ProfileSelectionController {
       this.#authority = authority;
       renderAuthority(elements, sequentialPreset, authority);
     } catch (error) {
-      if (!this.#disposed && this.selectedProfileMatches(profile)) {
-        if (mutationOutcomeMayBeUnknown(error)) {
-          renderAuthorityPending(
-            elements,
-            "The command response was uncertain. Reconciling current state from Core…",
-          );
-          await this.reconcileAuthorityAfterMutation(
-            profile,
-            companion,
-            modelId,
-            attachmentCount,
-          );
-        } else {
+      const uncertain = mutationOutcomeMayBeUnknown(error);
+      mayHaveChanged ||= uncertain;
+      if (
+        !this.#disposed && this.selectedProfileMatches(profile) &&
+        this.#selectedModelId === modelId &&
+        agentSessionExecutionProfile(sequentialPreset, this.options.attachmentCount()) === selection.executionProfile
+      ) {
+        if (uncertain) {
+          // A newer inspection supersedes stale authority, never the lost response.
+          this.#authorityResponseUncertain = true;
+          this.#authority = undefined;
+          this.options.onAuthorityChanged?.();
+          if (this.options.isActive() && !this.#profileLoading) await this.refreshAuthority();
+          else this.requestAuthorityRefresh();
+        } else if (sequence === this.#authoritySequence) {
           renderAuthorityError(elements, commandError(error));
         }
       }
     } finally {
       request.finish();
       this.#authorityChanging = false;
+      if (mayHaveChanged) this.options.onAuthorityChanged?.();
+      this.refreshDeferredAuthorityWhenIdle();
       this.options.onChange();
-    }
-  }
-
-  private async reconcileAuthorityAfterMutation(
-    profile: SelectableSequentialProfile & { readonly preset: SequentialCompositionPreset | BasicComposerPreset },
-    companion: ModelOnlyCompositionPreset,
-    modelId: string,
-    attachmentCount: number,
-  ): Promise<void> {
-    const elements = this.#elements;
-    const operations = this.#operations;
-    if (elements === undefined || operations === undefined) {
-      return;
-    }
-    const request = this.options.request(QUERY_DEADLINE_MS);
-    try {
-      const authority = await operations.inspectModelOnlyRunAuthority({
-        selection: authoritySelection(
-          companion,
-          profile.preset,
-          attachmentCount,
-          modelId,
-        ),
-        signal: request.signal,
-      });
-      if (
-        this.selectedProfileMatches(profile) &&
-        this.#selectedModelId === modelId &&
-        this.options.attachmentCount() === attachmentCount &&
-        !this.#disposed
-      ) {
-        this.#authority = authority;
-        renderAuthority(elements, profile.preset, authority);
-        elements.authorityStatus.prepend(
-          "The current state was reconciled after an uncertain response. ",
-        );
-      }
-    } catch (error) {
-      if (!this.#disposed) {
-        this.#authority = undefined;
-        renderAuthorityError(
-          elements,
-          `The command outcome remains unknown. The command was not retried. ${queryError(error)}`,
-        );
-      }
-    } finally {
-      request.finish();
     }
   }
 
@@ -827,12 +818,18 @@ export class ProfileSelectionController {
       sequentialPreset,
       this.options.attachmentCount(),
     );
-    if (previousProfile === currentProfile) {
-      return;
+    if (previousProfile !== currentProfile) {
+      this.#authorityResponseUncertain = false;
+      this.requestAuthorityRefresh();
     }
+  }
+
+  requestAuthorityRefresh(): void {
+    if (this.#disposed || !this.selectedConversationPreset() || this.#selectedModelId === undefined) return;
     this.#authoritySequence += 1;
     this.#authority = undefined;
     this.#authorityProfileRepairRequired = false;
+    this.#authorityRefreshDeferred = true;
     const elements = this.#elements;
     if (elements !== undefined) {
       renderAuthorityPending(
@@ -841,20 +838,7 @@ export class ProfileSelectionController {
       );
     }
     this.options.onChange();
-    if (this.options.hasActiveTurn() && !this.options.canQueuePrompt?.()) {
-      // Composer cleanup changes the next turn's profile, not the accepted Run.
-      // Inspect it once completed file context is available (or the Run fails).
-      this.#authorityRefreshDeferred = true;
-      return;
-    }
-    if (
-      !this.#disposed &&
-      this.#selectedProfile !== undefined &&
-      this.#selectedModelId !== undefined &&
-      profileSupportsConversationRun(this.#selectedProfile)
-    ) {
-      void this.refreshAuthority();
-    }
+    this.refreshDeferredAuthorityWhenIdle();
   }
 
   currentAuthorityIsActive(): boolean {

@@ -764,6 +764,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 onOpenRunControls={props.onOpenRunControls}
                 onOpenConnectionTools={props.onOpenConnectionTools ? target => { if (setupNavigation()) setDetailsProfile(undefined); else closeDetails(); props.onOpenConnectionTools?.(target); } : undefined}
                 onGrantBusyChange={setGrantBusy}
+                onPermissionsChanged={props.onRunProfilesChanged}
                 onAccessReview={detailsNavigation() ? reportAccess : undefined}
                 basicInputScope={setupNavigation() && !setupNavigation()?.toolConnection ? "text" : undefined}
                 reviewAfterSave={reviewAfterSave()}

@@ -11,8 +11,8 @@ const skill = (plugin: string): SkillDescriptor => ({
 describe("Skill invocation picker", () => {
   afterEach(() => document.body.replaceChildren());
   test("supports both markers and ignores money, paths and quoted code", () => {
-    for (const value of ["/review", "Please $rev", "$local.code:rev", "~~~\n$code\n~~~~\n$rev"]) expect(skillToken(value, value.length)).toBeDefined();
-    for (const value of ["/Users/me", "cost $50", "escaped \\$rev", "`$rev", "```\n$rev", "~~~\n$rev", "````\n```\n$rev", "> $rev"]) {
+    for (const value of ["/review", "/100k", "$local.app:100k", "$3d", "Please $rev", "$local.code:rev", "~~~\n$code\n~~~~\n$rev"]) expect(skillToken(value, value.length)).toBeDefined();
+    for (const value of ["/Users/me", "cost $50", "budget $100k", "$1.5m", "$2bn", "$PATH", "escaped \\$rev", "`$rev", "```\n$rev", "~~~\n$rev", "````\n```\n$rev", "> $rev"]) {
       expect(skillToken(value, value.length)).toBeUndefined();
     }
   });
@@ -61,6 +61,19 @@ describe("Skill invocation picker", () => {
     expect(goal.value).toBe("/local.first:review ");
     expect(submit).not.toHaveBeenCalled();
     expect(document.querySelector<HTMLElement>('[role="listbox"]')?.hidden).toBe(true);
+    controller.abort();
+  });
+
+  test("qualifies a selected dollar amount name so it remains an explicit request", async () => {
+    const controller = new AbortController();
+    const goal = document.createElement("textarea"); goal.id = "goal"; document.body.append(goal);
+    const list = async () => [{ ...skill("local.app"), name: "100k", id: "local.app:100k" }];
+    bindSkillMentions(goal, { list }, controller.signal);
+    goal.focus(); goal.value = "$local.app"; goal.setSelectionRange(10, 10);
+    goal.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(document.querySelectorAll('[role="option"]')).toHaveLength(1));
+    goal.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(goal.value).toBe("$local.app:100k ");
     controller.abort();
   });
 

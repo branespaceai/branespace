@@ -284,6 +284,9 @@ function onboardingReadinessMessage(snapshot: OnboardingSnapshot): string {
   ) {
     return "Setup is saved, but a required plugin changed under an already activated release version. Publish and activate a new plugin release, or restore the exact activated bytes; restarting or reauthorizing cannot repair this.";
   }
+  if (snapshot.readinessBlockers.length === 1 && snapshot.readinessBlockers[0]?.code === "sequential_default_missing") {
+    return "No default Agent profile is set. Check that the selected providers are running and their models are available. Review your saved choices before continuing.";
+  }
   return "Setup is saved, but one or more required plugin runtimes need repair before Branespace is ready.";
 }
 

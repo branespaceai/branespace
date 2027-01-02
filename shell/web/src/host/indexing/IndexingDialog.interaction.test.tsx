@@ -99,7 +99,7 @@ test("module action uses the same confirmation and genuine progress; completion 
   expect(document.body.textContent).toContain("6 of 10 source updates");
   state.reply({ ...ready, jobId: "new-job" });
   await state.controller.refresh();
-  expect(document.body.textContent).toContain("Complete");
+  expect(document.body.textContent).toContain("Index saved");
   expect(button("Later")).toBeUndefined();
   button("Close").click();
   expect(state.controller.opened()).toBe(false);
@@ -122,7 +122,7 @@ test("a completed source beside a blocked source offers no bulk restart", async 
   await state.controller.refresh();
   expect(state.controller.opened()).toBe(false);
   state.controller.openRelevance();
-  expect(document.body.textContent).toContain("Complete");
+  expect(document.body.textContent).toContain("Index saved");
   expect(document.body.textContent).toContain("Authorization required");
   expect(button("Reindex now")).toBeUndefined();
   expect(button("Reindex 1 eligible index")).toBeUndefined();
@@ -316,4 +316,18 @@ test("workspace updates preserve pending status reads and the open review unless
   expect(signal.aborted).toBe(true);
   expect(controller.opened()).toBe(false);
   expect(controller.entries()).toEqual([]);
+});
+
+test("a saved relevance index does not prove the latest job completed", async () => {
+  const state = await mount();
+  state.controller.openRelevance();
+  expect(document.body.textContent).toContain("Index saved");
+  expect(document.body.textContent).not.toContain("Complete");
+  expect(button("Rebuild this index again")).toBeUndefined();
+  expect(state.controller.notice.neededCount()).toBe(0);
+  state.reply({ ...ready, jobId: null });
+  await state.controller.refresh();
+  expect(document.body.textContent).toContain("Ready");
+  expect(document.body.textContent).not.toContain("Index saved");
+  expect(state.ops.startRelevanceReindex).not.toHaveBeenCalled();
 });

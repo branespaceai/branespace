@@ -87,7 +87,7 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
       ]),
       authorityScopeDigest: digest(g.authority_scope_digest),
     },
-    grantStatus: oneOf(r.grant_status, ["missing", "active", "revoked"]),
+    grantStatus: oneOf(r.grant_status, ["missing", "active", "revoked", "historical"]),
     grantRevision:
       r.grant_revision === null
         ? null

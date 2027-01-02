@@ -29,6 +29,63 @@ describe("System relevance permissions panel", () => {
     vi.useRealTimers();
   });
 
+  test.each(["query", "maintenance"] as const)("review a saved %s permission separately from authorizing it", async kind => {
+    const query = inspection("permission_needed", "query_content");
+    const maintenance = maintenanceInspection("permission_needed");
+    const api = operations({
+      inspectRelevanceAuthorizations: vi.fn().mockResolvedValue(query),
+      inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValue(maintenance),
+      revokeRelevanceAuthorization: vi.fn().mockResolvedValue(query),
+      revokeRelevanceMaintenanceAuthorization: vi.fn().mockResolvedValue(maintenance),
+    });
+    const focus = { sessionId: SESSION_ID };
+    const host = mount(api, undefined, true, { routeRequest: { id: kind, category: kind, sourcePluginId: SOURCE_PLUGIN_ID, focus } });
+    const label = kind === "query" ? "Confirm revocation" : "Confirm indexing revocation";
+    const revoke = kind === "query" ? api.revokeRelevanceAuthorization : api.revokeRelevanceMaintenanceAuthorization;
+    await waitFor(() => host.textContent?.includes("After restoring a backup"));
+    button(host, "After restoring a backup").click();
+    button(host, "Review saved permission").click();
+    expect(revoke).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("including a newer approval");
+    button(host, "Cancel").click();
+    expect(revoke).not.toHaveBeenCalled();
+    button(host, "After restoring a backup").click();
+    button(host, "Review saved permission").click();
+    button(host, label).click();
+    await waitFor(() => host.textContent?.includes("had no active permission at the last check"));
+    expect(revoke).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      ...(kind === "query" ? { focus } : {}), sourcePluginId: SOURCE_PLUGIN_ID,
+      authorityScopeDigest: SCOPE_DIGEST, revokeExactScope: true, signal: expect.any(AbortSignal),
+    }));
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+    expect(api.grantRelevanceEmbeddingAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("a lost saved-permission reply requires refresh before another decision", async () => {
+    const initial = inspection("permission_needed", "query_content");
+    const revoke = vi.fn().mockRejectedValue(new Error("reply lost"));
+    const inspect = vi.fn().mockResolvedValueOnce(initial).mockResolvedValue(inspection("authorized", "query_content"));
+    const api = operations({ inspectRelevanceAuthorizations: inspect, revokeRelevanceAuthorization: revoke });
+    const host = mount(api, undefined, true, { routeRequest: {
+      id: "query", category: "query", sourcePluginId: SOURCE_PLUGIN_ID, focus: { sessionId: SESSION_ID },
+    } });
+    await waitFor(() => host.textContent?.includes("After restoring a backup"));
+    button(host, "After restoring a backup").click();
+    button(host, "Review saved permission").click();
+    button(host, "Confirm revocation").click();
+    await waitFor(() => host.textContent?.includes("outcome is unknown"));
+    expect(button(host, "Authorize exact route").disabled).toBe(true);
+    button(host, "After restoring a backup").click();
+    expect(button(host, "Review saved permission").disabled).toBe(true);
+    expect(inspect).toHaveBeenCalledTimes(1);
+    buttonByLabel(host, "Refresh permission details").click();
+    await waitFor(() => host.textContent?.includes("Revoke exact route"));
+    expect(host.textContent).not.toContain("Review saved permission");
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+    expect(revoke).toHaveBeenCalledTimes(1);
+  });
+
   test("setup opens only the requested indexing source and returns without granting", async () => {
     const onRouteClose = vi.fn();
     const slowUnrelatedSources = deferred<RelevanceMaintenanceAuthorizationInspection>();
@@ -174,6 +231,26 @@ describe("System relevance permissions panel", () => {
     expect(host.textContent).toContain("This device");
     expect(host.textContent).toContain(includesImages ? "Text and generated images" : "Embedding inputsText");
     expect(host.textContent).not.toContain("Authorize host-managed indexing");
+    button(host, "After restoring a backup").click();
+    if (includesImages) {
+      expect(host.textContent).not.toContain("model-embedding authority revoke");
+      expect(host.textContent).not.toContain("--restored-index-source");
+      expect(host.textContent).not.toContain("authority inspect");
+      expect(host.textContent).toContain("includes images");
+    } else {
+      expect(host.textContent).toContain("model-embedding authority revoke --help");
+      expect(host.textContent).toContain("provider update");
+      expect(host.textContent).toContain("--restored-index-source");
+      expect(host.textContent).toContain("authority inspect --help");
+      expect(host.textContent).toContain("do not repeat");
+      expect(host.textContent).toContain("Module ID");
+      expect(host.textContent).toContain("authority_scope_digest");
+      expect(host.textContent).toContain("stop");
+    }
+    expect(host.textContent).toContain("Model permission scope");
+    expect(api.grantRelevanceEmbeddingAuthorization).not.toHaveBeenCalled();
+    expect(api.revokeRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("Review saved permission");
     button(host, "Authorize embedding model").click();
     expect(api.grantRelevanceEmbeddingAuthorization).not.toHaveBeenCalled();
     expect(host.textContent).toContain("does not authorize source indexing");

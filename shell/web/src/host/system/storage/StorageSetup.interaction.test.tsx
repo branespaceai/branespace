@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createHash, webcrypto } from "node:crypto";
 import { Show, createSignal, onCleanup } from "solid-js";
 import { render } from "solid-js/web";
+import { startStorageSetup } from "../../../bootstrap/storageSetupBootstrap";
 import { redeemStorageSetupAuthority } from "../../../bridge/onboarding/storageSetupAuthority";
 import { createStorageSetupOperations } from "../../../bridge/onboarding/storageSetupClient";
 import { readCssSource } from "../../../styles/foundation/cssSource.test.fixture";
@@ -292,6 +293,8 @@ describe("native database setup", () => {
   });
   test.each([
     ["operator_permissions_required", "migration account is missing required setup permissions"],
+    ["postgresql_version_unsupported", "requires PostgreSQL 17"],
+    ["oracle_version_unsupported", "requires Oracle Database major version 23"],
     ["sqlserver_version_unsupported", "requires SQL Server 2025 (major version 17)"],
     ["sqlserver_snapshot_isolation_required", "enable ALLOW_SNAPSHOT_ISOLATION"],
     ["runtime_permissions_required", "runtime account is missing required access"],
@@ -647,6 +650,50 @@ describe("native database setup", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("The handoff was not confirmed"));
     expect(button("Open Branespace").disabled).toBe(true);
     expect(api.continueToCore).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled();
+  });
+
+  test.each(["confirmed", "malformed", "late"])("retiring the setup tab with a %s handoff reply", async reply => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-24T12:00:00Z"));
+    document.body.innerHTML = '<div id="root"></div>';
+    const response = (value: unknown) => Response.json(value, { headers: { "Cache-Control": "no-store" } });
+    const acknowledgement = { schema: "branespace.storage_setup.continue.v1", generation_id: blank.generation_id, state: "personal_handoff_requested" };
+    const pending = deferred<Response>();
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", async (path: string) => {
+      requests.push(path);
+      if (path === "/api/v1/storage-setup/authority-handoff") return response({
+        schema: "branespace.storage_setup.authority.v2", scheme: "Bearer", generation_id: blank.generation_id,
+        authority_token: "B".repeat(42) + "A", renewal_token: "C".repeat(42) + "A",
+        expires_at: "2026-10-24T12:15:00Z", renewal_expires_at: "2026-10-24T16:00:00Z" });
+      if (path === "/api/v1/storage-setup/inspect") return response({ ...prepared(), state: "personal_ready", intent: { ...personal, state: "published" } });
+      if (path === "/api/v1/storage-setup/continue") return reply === "late" ? pending.promise : response(reply === "confirmed" ? acknowledgement : {});
+      if (path === "/api/v1/about") return response({ version: "0.1.0", package_version: null });
+      throw new Error("Unexpected request");
+    });
+    disposers.push(await startStorageSetup({ state: "captured", consume: () => "A".repeat(43) }));
+    await vi.advanceTimersByTimeAsync(0); button("Open Branespace").click(); await vi.advanceTimersByTimeAsync(0);
+    const confirmed = reply === "confirmed";
+    expect(document.body.textContent).toContain(confirmed ? "Your workspace is ready"
+      : reply === "late" ? "Opening your workspace" : "The handoff was not confirmed");
+    const beforeHide = [...requests];
+    for (const event of ["pagehide", "pageshow"]) {
+      window.dispatchEvent(new PageTransitionEvent(event, { persisted: true }));
+      expect(document.body.textContent).toContain(confirmed ? "You can close this tab" : "Open a new setup link");
+      if (confirmed) {
+        expect(document.body.textContent).not.toContain("Open a new setup link");
+        expect(document.querySelector('[role="dialog"]')).toBeNull();
+        const heading = document.querySelector("main h1");
+        expect(heading?.textContent).toBe("Storage setup is complete");
+        expect(heading?.closest('[aria-hidden="true"]')).toBeNull();
+      }
+      expect(document.querySelector("form, input")).toBeNull();
+      if (event === "pagehide" && reply === "late") {
+        pending.resolve(response(acknowledgement));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(document.body.textContent).not.toContain("Storage setup is complete");
+      }
+    }
+    await vi.advanceTimersByTimeAsync(120_000); expect(requests).toEqual(beforeHide);
   });
 
   test("Open shows progress through a slow handoff and Core startup; repeated clicks only read status", async () => {

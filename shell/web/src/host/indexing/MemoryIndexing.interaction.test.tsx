@@ -308,3 +308,17 @@ test("an empty collection on the final check needs no rebuild", async () => {
   expect(await startReviewedRebuild(state.controller, row!, () => true)).toBe("current");
   expect(state.memory.startMemoryRebuild).not.toHaveBeenCalled();
 });
+
+test("Memory compatibility with a prior job keeps its existing completion and consent", async () => {
+  const state = await setup();
+  state.memory.memoryRebuildStatus.mockResolvedValue({
+    jobId: "memory-job", jobState: "completed", authorizationState: "active",
+  });
+  state.saved({ ...compatible, latestJobId: "memory-job" });
+  state.controller.open("example.memory");
+  await state.controller.refresh();
+  expect(document.body.textContent).toContain("Complete");
+  expect(document.body.textContent).not.toContain("Index saved");
+  expect(state.memory.startMemoryRebuild).not.toHaveBeenCalled();
+  expect(state.relevance.startRelevanceReindex).not.toHaveBeenCalled();
+});

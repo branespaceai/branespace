@@ -419,6 +419,7 @@ describe("Agentic Core HTTP adapter", () => {
       }),
     );
     expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove.mock.calls[0]?.[1]?.body).not.toHaveProperty("grant_kind");
     expect(remove).toHaveBeenCalledWith(
       "/api/v1/agent-runs/model-authority",
       expect.objectContaining({

@@ -111,7 +111,9 @@ export function IndexProgress(props: { entry: Pick<IndexEntry, "state" | "jobId"
   </Progress>;
 }
 
-export function indexStatus(item: Pick<IndexEntry, "state" | "jobId">) {
+export function indexStatus(item: Pick<IndexEntry, "state" | "jobId" | "relevance">) {
+  // A compatible saved index can predate the latest job or source update.
+  if (item.relevance && item.state === "ready" && item.jobId) return "Index saved";
   return ({ ready: item.jobId ? "Complete" : "Ready", needs_reindex: "Reindexing needed",
     not_indexed: "No index yet", unavailable: "Unavailable", permission_needed: "Authorization required",
     preparing: "Preparing", indexing: "Indexing", finalizing: "Finalizing", settling: "Waiting for the previous job", outcome_unknown: "Needs attention",

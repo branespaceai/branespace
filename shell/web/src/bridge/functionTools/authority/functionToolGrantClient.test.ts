@@ -145,6 +145,23 @@ describe("captured function-tool grants", () => {
     expect(client.get).toHaveBeenCalledTimes(2);
     expect(client.post).not.toHaveBeenCalled();
   });
+  test("accepts historical permission evidence only with a positive revision", async () => {
+    const { client, operations } = bridge();
+    const historical = (grantRevision: number | null) => wire({
+      ...GRANT_REVIEW,
+      requirements: GRANT_REVIEW.requirements.map((item, index) =>
+        index === 0 ? { ...item, grantStatus: "historical", grantRevision } : item),
+    });
+    client.get.mockResolvedValueOnce(historical(41));
+    const review = await operations.inspectFunctionToolGrants(query);
+    expect(review.requirements[0]).toMatchObject({ grantStatus: "historical", grantRevision: 41 });
+    for (const invalid of [null, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      client.get.mockResolvedValueOnce(historical(invalid));
+      await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+    }
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
   test.each(["v4", "v5"])("reads exact context %s authority without converting historical grants", async version => {
     const { client, operations } = bridge();
     const review = { ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map(item => item.role === "conversation_context"
