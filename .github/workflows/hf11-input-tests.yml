@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository_id == '1416971183' && github.event.repository.private == false && github.event.before == '171b2b73e56ef507e52633ecaf2543bd6268c046' && github.run_attempt == 1
+    if: github.repository_id == '1416971183' && github.event.repository.private == false && github.event.before == '8d031d64d5701b4a453e3e2d53d1a00b4f19dacd' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 5
     env:
@@ -17,7 +17,7 @@ jobs:
       - name: Check out the exact public review source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: e7638ffb5f936b817f2e7f43214bcccbf70a43b3
+          ref: 4a6500b21d0420cb2beb86b521b15d2562eb3b85
           persist-credentials: false
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
         with:
@@ -25,7 +25,7 @@ jobs:
       - name: Verify the two source selections and run the offline fixtures
         shell: powershell
         run: |
-          if ((git rev-parse HEAD) -ne 'e7638ffb5f936b817f2e7f43214bcccbf70a43b3') { throw 'Unexpected source revision.' }
+          if ((git rev-parse HEAD) -ne '4a6500b21d0420cb2beb86b521b15d2562eb3b85') { throw 'Unexpected source revision.' }
           @'
           from pathlib import Path
           import unittest
