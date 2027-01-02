@@ -425,6 +425,13 @@ class NativeRecipientProjectionTests(unittest.TestCase):
                 sql = re.sub(r"%\((\w+)\)s", r":\1", statement).replace("%s", "?")
                 sql = re.sub(r":\d+", "?", sql)
                 sql = bounded_selects(sql)
+                if engine == "sqlserver":
+                    # Preserve the event clock's UTC text with three fractional digits.
+                    sql = sql.replace(
+                        "REPLACE(CONVERT(nchar(23),CAST(SYSUTCDATETIME() AS datetime2(3)),121), "
+                        "N' ',N'T')+N'Z'",
+                        "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                    )
                 # SQL Server returns the trigger's persisted row in one native batch.
                 for part in sql.split(";"):
                     if part.strip():
