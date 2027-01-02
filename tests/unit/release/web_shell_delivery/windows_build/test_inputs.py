@@ -25,7 +25,7 @@ class BuildInputTests(unittest.TestCase):
         return Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_published_core_wheel_uri_binds_its_release_and_filename(self):
-        wheel = Path("/build/wheels/branespace-0.1.0-py3-none-any.whl")
+        wheel = self.workspace() / "branespace-0.1.0-py3-none-any.whl"
         for tag in ("v0.1.0", "v0.1.0-hotfix.1"):
             self.assertEqual(
                 sources._wheel_source(wheel, "0.1.0", tag),
