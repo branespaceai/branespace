@@ -118,7 +118,8 @@ arbitrary Python, or running background user workspaces as root or privileged Wi
   `ai.branespace.core.conversations` kept activation-only. Closed HTTP DTOs (`extra = "forbid"`,
   `strict = true`, bounded `provider_key`, `<= 16` `settings`, and `<= 16` `secret_values` across
   `inference` and `embedding` roles while rejecting plugin IDs, paths, and entrypoints) cannot widen
-  `included_plugin_ids`.
+  `included_plugin_ids`. Onboarding leaves the bundled remote catalog caller outside this set
+  and never changes its lifecycle.
 - **Additive `0 -> 1` in-process swap and non-authorizing starter presets:** Candidate loading is
   strictly additive (`0 -> 1` per newly activated onboarding plugin, raising
   `OnboardingRuntimeRestartRequired` on any retained digest or contribution drift rather than
@@ -148,10 +149,13 @@ arbitrary Python, or running background user workspaces as root or privileged Wi
 (`branespace.desktop_app.v1`) -> `shell-compatibility.json` -> `compatibility-lock.json`
 (`branespace.desktop_release_inputs.v1`) -> `shell.tar.gz` -> `integration-contract.md` -> every
 `branespace/*` file against `core.whl` `.dist-info/RECORD` (`O_NOFOLLOW`, link-count `1`, rejecting
-`.pyc`/editable installs) -> `desktop-runtime.json` -> `starter-plugins.json` (a verified packaging
-output derived from the host policy's `starter` subset whose contents cannot authorize `optional`
-providers), pinning TLS CA roots
-(`branespace-ca.pem`). Native entrypoints acquire shared execution leases
+`.pyc`/editable installs) -> `desktop-runtime.json` -> `starter-plugins.json`, pinning TLS CA roots
+(`branespace-ca.pem`). The exact desktop catalog contains the onboarding foundations, host policy
+`starter` providers and Core's declarative `ai.branespace.core.remote_tool_catalog_caller`
+(`ADR-006`, `ADR-014`). The caller requires explicit installation, enablement and activation.
+Bundling grants no catalog access and cannot authorize `optional` providers for setup.
+
+Native entrypoints acquire shared execution leases
 (`BRANESPACE_APPLICATION_LEASE` `flock(LOCK_SH)` on POSIX;
 `BRANESPACE_WINDOWS_APPLICATION_LEASE` `ReOpenFile` without write/delete share on Windows) before
 loading Python, and immutable application trees stay strictly disjoint from private user
@@ -169,7 +173,14 @@ loading Python, and immutable application trees stay strictly disjoint from priv
   `BranespaceService.exe` Job-Object C launchers, protected 3-ACE NTFS DACLs (`Administrators` and
   `SYSTEM` Full Control, `Users` Read/Execute, zero reparse/hardlinks/ADS), and non-elevated user
   `WindowsUserTask` (`LogonType = 3`, `RunLevel = 0`, explicit `SYSTEMDRIVE`, never a Windows
-  Service).
+  Service). A Windows x64 release may explicitly include standalone and member servers
+  with Desktop Experience. The package commits to their exact OS builds separately from
+  its client version range. Admission requires native server identity and the desktop
+  installation type. Unknown installations, Server Core and domain controllers are excluded.
+  Windows client and Server update indexes refer to the same owner-specific bytes and
+  full compatibility digest. The client index retains its original profile shape so
+  earlier clients can still check for updates. Server uses its own index exclusively.
+  Neither index grants installation authority or changes the per-user execution model.
 - **Linux (`linux`):** Root-owned `/opt/branespace` (`apt` `.deb` `DPkg::Pre-Install-Pkgs` v3 +
   OpenPGP `Signed-By`; OpenPGP-signed RPMs with the `libdnf5` plugin on DNF5 or the
   `branespace-dnf4-transaction` companion on DNF4, retained after removal until fresh proof of

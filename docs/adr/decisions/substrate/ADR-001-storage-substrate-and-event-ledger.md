@@ -72,6 +72,12 @@ maintenance exclusion until settlement or retained recovery (normal Core require
 selection, ended setup, and fresh Shell authority, and setup recovery neither admits a foreign
 database nor defines a restored-history transition).
 
+Fresh native setup verifies target eligibility with both roles before storing new interactive
+credentials or publishing initial coordinates or a binding. Test connection and Create enforce
+the same supported server majors. The initializer rechecks its actual connection before claiming
+a namespace. A successful probe grants no authority. A staged identity resumes under its existing
+custody rules, and opening an existing workspace does not repeat fresh setup admission.
+
 Database credentials reside in an independent secret vault (`ADR-005`) referenced by `SecretRef`
 handles—host-generated `os:` references for interactive setup custody, and operator-supplied
 `ADR-005` vault references for managed or headless deployments (never host cleanup

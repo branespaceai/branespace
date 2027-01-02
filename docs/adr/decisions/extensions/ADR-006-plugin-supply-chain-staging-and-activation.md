@@ -191,6 +191,16 @@ catalog) receive an immutable revision-pinned catalog snapshot and Run-bound `sk
 recording content-free provenance); skill text and imported frontmatter (such as `allowed-tools`)
 never confer tool, model, or computer authority or override the user's turn goal.
 
+Core records managed instruction-only changes through the ordinary plugin lifecycle.
+Only the lifecycle writer can identify a change as instruction-only. It checks the
+managed source, the closed skill-only manifest with no entrypoints and the affected
+release, including the previous release on replacement. Such changes update the skill
+catalog for subsequent Runs without invalidating the executable generation. Missing
+proof and executable changes retain the runtime fence. The Shell accepts a changed
+lifecycle receipt without rollover only with matching Core evidence for the reviewed
+skill manifest. The existing exemption for an absent, inactive uninstall remains.
+An uncertain reply retains the existing recovery hold.
+
 ## Consequences
 
 First-party monorepo plugins and third-party community releases share one deterministic supply
