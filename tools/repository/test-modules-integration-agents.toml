@@ -66,6 +66,7 @@
 "tests.integration.agents.function_tool_preparation.storage.test_routed_queue" = "integration"
 "tests.integration.agents.function_tool_preparation.storage.test_tool_prompt_observation" = "integration"
 "tests.integration.agents.function_tool_preparation.submissions.test_context_currentness" = "integration"
+"tests.integration.agents.function_tool_preparation.submissions.test_skill_submission" = "integration"
 "tests.integration.agents.function_tool_preparation.submissions.test_submission" = "integration"
 "tests.integration.agents.function_tool_preparation.submissions.test_submission_currentness" = { category = "integration", parallel = true }
 "tests.integration.agents.function_tool_preparation.submissions.test_submission_lock_order" = "integration"

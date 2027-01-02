@@ -301,6 +301,7 @@
 "tests.integration.governance.secrets.test_secret_vaults" = { category = "integration", parallel = true }
 "tests.integration.governance.secrets.test_selected_http_secrets" = "integration"
 "tests.integration.governance.secrets.test_sqlserver_setup_diagnostics" = { category = "integration", parallel = true }
+"tests.integration.governance.secrets.test_storage_server_versions" = "integration"
 "tests.integration.governance.secrets.test_storage_setup_operations" = "integration"
 "tests.integration.governance.secrets.test_storage_setup_probe_diagnostics" = "integration"
 "tests.integration.governance.secrets.test_windows_vault" = { category = "integration", parallel = true }
@@ -726,6 +727,7 @@
 "tests.integration.substrate.restore.sqlite.test_personal_browser_recovery" = { category = "integration", parallel = true }
 "tests.integration.substrate.restore.sqlite.test_personal_cli" = "integration"
 "tests.integration.substrate.restore.sqlite.test_personal_deletion_recovery" = "integration"
+"tests.integration.substrate.restore.sqlite.test_personal_grant_reporting" = "integration"
 "tests.integration.substrate.restore.sqlite.test_personal_queue_recovery" = "integration"
 "tests.integration.substrate.restore.sqlite.test_personal_queue_worker_recovery" = "integration"
 "tests.integration.substrate.restore.sqlite.test_personal_restore" = "integration"
@@ -733,6 +735,7 @@
 "tests.integration.substrate.restore.sqlite.test_personal_scheduled_recovery" = "integration"
 "tests.integration.substrate.restore.sqlite.test_personal_turn_recovery" = "integration"
 "tests.integration.substrate.restore.sqlite.test_registration_update" = "integration"
+"tests.integration.substrate.restore.sqlite.test_restored_index_embedding" = "integration"
 "tests.integration.substrate.restore.sqlite.test_steering_backup" = { category = "integration", parallel = true }
 "tests.integration.substrate.restore.sqlserver.test_application_contracts" = "integration"
 "tests.integration.substrate.restore.sqlserver.test_authorization_contracts" = "integration"

@@ -46,6 +46,7 @@
 "tests.unit.app.desktop.test_inputs" = { category = "unit", parallel = true }
 "tests.unit.app.desktop.test_management" = { category = "unit", parallel = true }
 "tests.unit.app.desktop.test_replacement" = { category = "unit", parallel = true }
+"tests.unit.app.desktop.test_restart_readiness" = "unit"
 "tests.unit.app.desktop.test_runner" = { category = "unit", parallel = true }
 "tests.unit.app.desktop.test_selection" = "unit"
 "tests.unit.app.desktop.test_storage_review" = { category = "unit", parallel = true }
@@ -75,6 +76,7 @@
 "tests.unit.app.runtime.test_plugin_runtime_stop_evidence" = { category = "unit", parallel = true }
 "tests.unit.app.runtime.test_skill_worker_context" = { category = "unit", parallel = true }
 "tests.unit.app.runtime.test_web_shell_control" = "unit"
+"tests.unit.app.runtime.test_web_shell_probe" = "unit"
 "tests.unit.app.runtime.test_web_shell_protocol" = "unit"
 "tests.unit.app.runtime.test_web_shell_release_custody" = { category = "unit", parallel = true }
 "tests.unit.app.runtime.test_web_shell_supervisor" = "unit"
@@ -339,6 +341,7 @@
 "tests.unit.release.web_shell_distribution.test_web_shell_input_tree" = { category = "unit", parallel = true }
 "tests.unit.release.web_shell_distribution.test_web_shell_offline_npm" = { category = "unit", parallel = true }
 "tests.unit.release.web_shell_distribution.test_web_shell_runtime" = { category = "unit", parallel = true }
+"tests.unit.release.web_shell_distribution.test_windows_server" = "unit"
 "tests.unit.release.web_shell_runtime.test_installed_release_windows_custody" = { category = "unit", parallel = true }
 "tests.unit.release.web_shell_runtime.test_shell_asset_custody" = { category = "unit", parallel = true }
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_installed_cli_processes" = { category = "unit", parallel = true }
@@ -359,6 +362,7 @@
 "tests.unit.relevance.test_domain_record_changes" = { category = "unit", parallel = true }
 "tests.unit.relevance.test_host_projection_jobs" = { category = "unit", parallel = true }
 "tests.unit.relevance.test_host_projection_maintenance_authority" = { category = "unit", parallel = true }
+"tests.unit.relevance.test_maintenance_discovery" = "unit"
 "tests.unit.relevance.test_native_empty_base" = { category = "unit", parallel = true }
 "tests.unit.relevance.test_native_slot_reuse" = { category = "unit", parallel = true }
 "tests.unit.relevance.test_native_text_tombstones" = { category = "unit", parallel = true }
