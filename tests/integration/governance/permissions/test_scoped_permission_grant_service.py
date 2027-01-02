@@ -5,6 +5,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
@@ -15,10 +16,13 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionValidationError,
     scoped_authority_scope_digest,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStoreIdentity
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantRequest,
     ScopedPermissionGrantService,
+    effective_scoped_grant,
 )
 from tests.support.substrate.event_appender import RecordingEventAppender
 
@@ -70,6 +74,60 @@ class ScopedPermissionGrantRecordDomainTests(unittest.TestCase):
 
         with self.assertRaises(ScopedPermissionValidationError):
             record.to_grant()
+
+
+class RestoredScopedGrantTests(unittest.TestCase):
+    def setUp(self):
+        self.identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "0" * 64)
+        self.initial = CoreHistoryAdmission(self.identity, self.identity.history_id)
+        self.restored = self._restored(5)
+        self.service, self.store, self.events, _ = _service()
+        self.key = _grant_key(scoped_authority_scope_digest(SCOPE))
+        self.raw = self._grant()
+
+    def _restored(self, sequence):
+        return CoreHistoryAdmission(
+            self.identity,
+            str(uuid4()),
+            transition_event_id=str(uuid4()),
+            transition_sequence=sequence,
+            transition_digest="1" * 64,
+            cutover_iat=1,
+            anchor_id=str(uuid4()),
+            anchor_digest="2" * 64,
+        )
+
+    def _grant(self):
+        return self.service.grant(**self.key, authority_scope=SCOPE, actor_id="operator")
+
+    def test_only_a_later_grant_is_effective_and_a_second_restore_resets_it(self):
+        self.assertIs(effective_scoped_grant(self.initial, self.raw, 4), self.raw)
+        for revision in (4, 5):
+            self.assertIsNone(effective_scoped_grant(self.restored, self.raw, revision))
+        self.assertIs(self.store.get(**self.key), self.raw)
+        self.assertIs(self._grant(), self.raw)
+        self.assertEqual(len(self.events.appended), 1)
+        self.assertIsNone(effective_scoped_grant(self.restored, self.raw, 4))
+        revoked = self.service.revoke(**self.key, actor_id="operator").record
+        self.assertIs(revoked.status, ScopedPermissionGrantStatus.REVOKED)
+        self.assertIs(effective_scoped_grant(self.restored, revoked, 6), revoked)
+        self.assertTrue(self.service.revoke(**self.key, actor_id="operator").already_revoked)
+        renewed = self._grant()
+        self.assertEqual(len(self.events.appended), 3)
+        self.assertIs(effective_scoped_grant(self.restored, renewed, 7), renewed)
+        again = self._restored(8)
+        self.assertIsNone(effective_scoped_grant(again, renewed, 7))
+        self.assertIs(effective_scoped_grant(again, revoked, 6), revoked)
+
+    def test_absence_and_unavailable_evidence_cannot_authorize(self):
+        self.assertIsNone(effective_scoped_grant(self.restored, None, None))
+        for revision in (None, True, 0, -1, 7.0, "7", 2**63):
+            with self.subTest(revision=revision), self.assertRaises(ScopedPermissionGrantReadError):
+                effective_scoped_grant(self.restored, self.raw, revision)
+        with self.assertRaises(ScopedPermissionGrantReadError):
+            effective_scoped_grant(None, self.raw, 7)
+        with self.assertRaises(ScopedPermissionGrantReadError):
+            effective_scoped_grant(self.restored, None, 7)
 
 
 class ScopedPermissionGrantServiceTests(unittest.TestCase):

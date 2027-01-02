@@ -24,6 +24,7 @@ from .operations import query_storage
 def create_query_authorization_ceremony(owner):
     return RelevanceAuthorizationCeremony(
         inspector=owner,
+        history=owner._storage_history,
         change_authority=lambda scope, active, **guards: change_query_authority(
             owner, scope, active, **guards
         ),

@@ -109,7 +109,8 @@ class ProjectionEmbeddingPlanBindings:
     reruns. Concurrent attempts do not share their mutable observations.
     """
 
-    def __init__(self):
+    def __init__(self, *, review_target=None):
+        self._review_target = review_target
         self._retained: ContextVar[_AttemptBindings | None] = ContextVar(
             "relevance_projection_embedding_plan", default=None
         )
@@ -121,6 +122,8 @@ class ProjectionEmbeddingPlanBindings:
         """Reuse pure inputs for independent reads, without replacing an owned attempt."""
         if self._active_attempt() is not None:
             return nullcontext()
+        if self._review_target is not None:
+            return self.scope()
         return self.scope(reuse_prepared=True, source_key=(source_plugin_id, purpose))
 
     @contextmanager
@@ -283,6 +286,32 @@ class ProjectionEmbeddingPlanBindings:
         if attempt is not None and attempt.resolution_cursor is None:
             raise RelevanceHostProjectionRouteDrifted("embedding definition observation is missing")
         capture = None if attempt is None else resolution_capture(resolver, facts, target)
+        hooks = {}
+        if capture is not None:
+            hooks = {
+                "_before_current_read": capture.before_read,
+                "_after_current_read": capture.after_read,
+            }
+        if self._review_target is not None:
+            # One-shot CLI inspection. Check inside the provider-options read
+            # before looking up metadata, including after terminal confirmation.
+            if self._review_target != (
+                facts.activated_provider.plugin_id,
+                target.provider_id,
+                target.model_id,
+            ):
+                raise RelevanceHostProjectionRouteDrifted("Embedding review target changed.")
+            cursor = facts.runtime_snapshot._publication_metadata.cursor
+
+            def require_current(session):
+                changes = session.preparation_changes.read(cursor=cursor)
+                if changes.invalidate_all or changes.changed_keys:
+                    raise RelevanceHostProjectionRouteDrifted("Embedding review settings changed.")
+
+                if capture is not None:
+                    capture.before_read(session)
+
+            hooks["_before_current_read"] = require_current
         result = resolve_projection_embedding_binding(
             home=resolver._app_home,
             plugin_source_roots=resolver._plugin_source_roots,
@@ -292,14 +321,7 @@ class ProjectionEmbeddingPlanBindings:
             model_id=target.model_id,
             _mounted_runtime=resolver._mounted_runtime,
             storage_provider=resolver._storage._provider,
-            **(
-                {}
-                if capture is None
-                else {
-                    "_before_current_read": capture.before_read,
-                    "_after_current_read": capture.after_read,
-                }
-            ),
+            **hooks,
         )
         if attempt is not None and capture is not None:
             attempt.pending_currentness = result, capture.finish(result)

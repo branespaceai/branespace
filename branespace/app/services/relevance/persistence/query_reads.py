@@ -12,6 +12,7 @@ from branespace.kernel.ports.relevance.relevance_queries import (
     RelevanceQueryMessageFacts,
     RelevanceQueryMessageRequest,
 )
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 from .operations import query_storage
 
@@ -62,7 +63,7 @@ class RelevanceQueryStorageReads:
         )
 
     def grant_record(self, storage, grant):
-        """Read exact raw authority with closed native custody, inside this worker."""
+        """Read exact effective authority with closed native custody, inside this worker."""
         provider, history, principal = storage.provider, storage.history, storage.principal
 
         @contextmanager
@@ -77,7 +78,7 @@ class RelevanceQueryStorageReads:
             yield facts
 
         with self._observe(acquire) as facts:
-            return facts.grant_record
+            return effective_scoped_grant(history, facts.grant_record, facts.grant_revision)
 
     @contextmanager
     def _ordinary_snapshot(self):
@@ -117,7 +118,7 @@ class RelevanceQueryGrantReads(RelevanceQueryStorageReads):
     def closed_revision(self, grant):
         """Candidate closed acquisition; the original worker scope still fences it."""
         with self._observe(lambda: self._authority_facts(grant)) as facts:
-            record = facts.grant_record
+            record = effective_scoped_grant(self._history, facts.grant_record, facts.grant_revision)
             return (
                 facts.grant_revision
                 if record is not None

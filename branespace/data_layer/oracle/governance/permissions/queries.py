@@ -33,6 +33,23 @@ def _event_coordinate_match(fields, *, prefix=""):
     return "(" + coordinate + ")=scoped_fact_coordinate(" + ",".join(values) + ")"
 
 
+def _event_key_predicates(fields, *, prefix="", before=False):
+    # Oracle may scan both event types for every key. Test the selective digest
+    # before comparing the shared caller and schema. Keep all full CLOB checks.
+    def exact(name):
+        return f"DBMS_LOB.COMPARE({_field(name)}, :{prefix}{name})=0"
+
+    digest = "authority_scope_digest"
+    if digest in fields:
+        yield exact(digest)
+    yield _event_coordinate_match(fields, prefix=prefix)
+    if before:
+        yield "sequence < :before_sequence"
+    for name in fields:
+        if name != digest:
+            yield exact(name)
+
+
 def _latest_fact_statement(fields, types, before_sequence):
     # Domain keys retain the validated enum. Bind its exact text value so a
     # short risk label does not acquire an escaping temporary CLOB locator.
@@ -40,11 +57,9 @@ def _latest_fact_statement(fields, types, before_sequence):
         fields = fields | {"risk_class": fields["risk_class"].value}
     binds = {f"type{i}": value for i, value in enumerate(types)}
     predicates = [f"event_type IN ({', '.join(':' + name for name in binds)})"]
-    predicates.append(_event_coordinate_match(fields))
+    predicates.extend(_event_key_predicates(fields, before=before_sequence is not None))
     if before_sequence is not None:
-        predicates.append("sequence < :before_sequence")
         binds["before_sequence"] = before_sequence
-    predicates += [f"DBMS_LOB.COMPARE({_field(name)}, :{name})=0" for name in fields]
     return (
         "SELECT * FROM events WHERE "
         + " AND ".join(predicates)

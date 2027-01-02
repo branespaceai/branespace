@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.relevance.query.authorization import (
     RELEVANCE_AUTHORIZATION_ACTOR_ID,
@@ -79,6 +80,24 @@ class RelevanceAuthorizationCeremonyTests(unittest.TestCase):
 
         self.assertEqual(self._records(), ())
         self.assertEqual(self._event_count(SCOPED_PERMISSION_GRANTED_EVENT_TYPE), 0)
+
+    def test_missing_query_revoke_does_not_open_a_writer(self):
+        with patch.object(self.ceremony, "_change") as change:
+            result = self._revoke()
+            self.assertIs(
+                result.routes[0].state, RelevanceAuthorizationRouteState.PERMISSION_NEEDED
+            )
+            change.assert_not_called()
+            with self.assertRaises(RelevanceAuthorizationCeremonyConflict):
+                self.ceremony.revoke(
+                    focus_session_id="00000000-0000-4000-8000-000000000001",
+                    focus_turn_id=None,
+                    source_plugin_id=self.source_plugin_id,
+                    authority_scope_digest=_digest("stale-client-scope"),
+                    revoke_exact_scope=True,
+                    caller_coordinate=_CALLER_COORDINATE,
+                )
+            change.assert_not_called()
 
     def _change_authority(self, scope, active):
         with SQLiteDatabaseSessionFactory(database_path(self.home)).existing() as connection:

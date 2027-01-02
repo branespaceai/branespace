@@ -17,8 +17,10 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.governance.permissions import (
     ScopedPermissionGrantCurrentReader,
+    ScopedPermissionGrantReadError,
     ScopedPermissionGrantStore,
 )
 from branespace.kernel.ports.substrate.events import EventAppender
@@ -26,6 +28,35 @@ from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
     TransactionScope,
 )
+
+
+def effective_scoped_grant(
+    history: CoreHistoryAdmission,
+    record: ScopedPermissionGrantRecord | None,
+    revision: int | None,
+) -> ScopedPermissionGrantRecord | None:
+    """Project validated evidence from one admitted history for an authority check.
+
+    Restore retains earlier grants as audit facts. Only a later granting event
+    can authorize use. Review, grant and revoke still use the raw occurrence.
+    """
+    if type(history) is not CoreHistoryAdmission:
+        raise ScopedPermissionGrantReadError("Scoped grant history is unavailable.")
+    if record is None and revision is None:
+        return None
+    if (
+        type(record) is not ScopedPermissionGrantRecord
+        or type(revision) is not int
+        or not 0 < revision < 2**63
+    ):
+        raise ScopedPermissionGrantReadError("Scoped grant occurrence is unavailable.")
+    if (
+        record.status is ScopedPermissionGrantStatus.ACTIVE
+        and history.transition_sequence is not None
+        and revision <= history.transition_sequence
+    ):
+        return None
+    return record
 
 
 @dataclass(frozen=True)

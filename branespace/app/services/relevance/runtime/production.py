@@ -193,6 +193,7 @@ class _ProductionRelevanceResolver:
         mounted_runtime: MountedPluginRuntime,
         vault: SecretVault | None,
         native_vector_layouts: NativeVectorLayoutProvisioner | None = None,
+        review_target: tuple[str, str, str] | None = None,
     ) -> None:
         self._app_home = resolve_home(app_home)
         self._plugin_source_roots = tuple(
@@ -210,7 +211,22 @@ class _ProductionRelevanceResolver:
         self._storage = RelevanceProjectionStorage(self._app_home, mounted_runtime=mounted_runtime)
         self._vault = vault
         self._native_vector_layouts = native_vector_layouts
-        self._embedding_bindings = ProjectionEmbeddingPlanBindings()
+        self._embedding_bindings = ProjectionEmbeddingPlanBindings(review_target=review_target)
+
+    def maintenance_ceremony(self, *, configure_embedding_space=None):
+        return RelevanceMaintenanceAuthorizationCeremony(
+            app_home=self._app_home,
+            configure_embedding_space=configure_embedding_space,
+            planner=RelevanceHostProjectionPlanner(
+                app_home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+                mounted_runtime=self._mounted_runtime,
+                resolve_embedding_preplan=self.resolve_embedding_preplan,
+                complete_provider_plan=self.complete_provider_plan,
+                revalidate_provider_plan=self.revalidate_provider_plan,
+                projection_storage=self._storage,
+            ),
+        )
 
     @contextmanager
     def planning_scope(self):
@@ -951,22 +967,10 @@ def create_production_relevance_composition(
     ceremony = create_query_authorization_ceremony(query_service)
     from ..maintenance.operator import configure_message_space
 
-    maintenance_authorization_ceremony = RelevanceMaintenanceAuthorizationCeremony(
-        app_home=home,
-        configure_embedding_space=(
-            lambda authorization: configure_message_space(maintenance.service, authorization)
-        )
+    maintenance_authorization_ceremony = resolver.maintenance_ceremony(
+        configure_embedding_space=partial(configure_message_space, maintenance.service)
         if native_vector_layouts is not None
         else None,
-        planner=RelevanceHostProjectionPlanner(
-            app_home=home,
-            plugin_source_roots=roots,
-            mounted_runtime=mounted_runtime,
-            resolve_embedding_preplan=resolver.resolve_embedding_preplan,
-            complete_provider_plan=resolver.complete_provider_plan,
-            revalidate_provider_plan=resolver.revalidate_provider_plan,
-            projection_storage=resolver._storage,
-        ),
     )
     return ProductionRelevanceComposition(
         query_service=query_service,

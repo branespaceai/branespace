@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
@@ -9,7 +9,11 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
-from branespace.app.services.governance.permissions.storage import runtime_authority_transaction
+from branespace.app.services.governance.permissions.storage import (
+    permission_read_session,
+    require_effective_grant_repeat,
+    runtime_authority_transaction,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
@@ -32,6 +36,7 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
 )
 from branespace.kernel.domain.models.model_embedding_authority import (
+    MODEL_EMBED_AUTHORITY_SCOPE_SCHEMA_ID,
     ModelEmbeddingAuthorityScope,
     ModelEmbeddingAuthorityValidationError,
 )
@@ -41,7 +46,10 @@ from branespace.kernel.ports.agents.conversation_storage import (
 )
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
-from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from branespace.kernel.ports.governance.permissions import (
+    ScopedPermissionGrantReadError,
+    validate_current_grant_records,
+)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionError,
     TransactionOutcomeUnknownError,
@@ -53,6 +61,7 @@ from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDeni
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantRequest,
     ScopedPermissionGrantService,
+    effective_scoped_grant,
 )
 
 from .bindings import (
@@ -61,6 +70,7 @@ from .bindings import (
 )
 from .dtos import ModelEmbeddingAuthorityCommandResult
 
+MODEL_EMBEDDING_AUTHORITY_INSPECT_COMMAND = "kernel.model_embedding.authority.inspect"
 MODEL_EMBEDDING_AUTHORITY_GRANT_COMMAND = "kernel.model_embedding.authority.grant"
 MODEL_EMBEDDING_AUTHORITY_REVOKE_COMMAND = "kernel.model_embedding.authority.revoke"
 
@@ -73,6 +83,10 @@ AUTHORITY_REVOKE_FAILED_REASON = "Model embedding authority revoke failed."
 
 MODEL_EMBEDDING_AUTHORITY_COMMAND_POLICY = CommandPolicy(
     descriptors=(
+        CommandDescriptor(
+            name=MODEL_EMBEDDING_AUTHORITY_INSPECT_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
         CommandDescriptor(
             name=MODEL_EMBEDDING_AUTHORITY_GRANT_COMMAND,
             allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
@@ -103,6 +117,52 @@ class DerivedModelEmbeddingAuthority:
     scope: ModelEmbeddingAuthorityScope
     runtime: PluginRuntimeLoadingResult = field(repr=False)
     storage_provider: PluginRuntimeStorageProvider = field(repr=False)
+
+
+@dataclass(frozen=True, repr=False)
+class ModelEmbeddingAuthorityInspection:
+    app_home: Path
+    caller_plugin_id: str
+    authority_scope_digest: str
+    event_revision: int
+    status: str
+
+
+def inspect_model_embedding_authority(
+    *, home, storage_provider, caller_plugin_id, authority_scope_digest, command_origin
+) -> ModelEmbeddingAuthorityInspection:
+    """Read the exact text grant and its event together, without resolving a model."""
+    require_model_embedding_authority_command_allowed(
+        MODEL_EMBEDDING_AUTHORITY_INSPECT_COMMAND, command_origin, None
+    )
+    try:
+        app_home = resolve_home(home)
+        key = ScopedPermissionGrant(
+            caller_plugin_id,
+            MODEL_EMBED_CAPABILITY_NAME,
+            MODEL_EMBED_REQUIRED_RISK_CLASS,
+            MODEL_EMBED_AUTHORITY_SCOPE_SCHEMA_ID,
+            authority_scope_digest,
+        )
+        with permission_read_session(app_home, storage_provider) as session:
+            history = session.history.current()
+            pair = session.scoped_permissions.get_current_with_event_revision(**asdict(key))
+            validate_current_grant_records((key,), (pair,))
+            record, revision = pair
+            if record is None:
+                raise ValueError
+            scope = ModelEmbeddingAuthorityScope.from_payload(record.authority_scope)
+            if scope.digest != key.authority_scope_digest:
+                raise ValueError
+            current = effective_scoped_grant(history, record, revision)
+            status = "saved_before_restore" if current is None else current.status.value
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        raise ModelEmbeddingAuthorityCommandError(
+            "Model embedding authority inspection unavailable."
+        ) from exc
+    return ModelEmbeddingAuthorityInspection(
+        app_home, key.caller_plugin_id, key.authority_scope_digest, revision, status
+    )
 
 
 def grant_model_embedding_authority(
@@ -155,6 +215,9 @@ def grant_model_embedding_authority(
                 request=request,
                 actor_id=actor_id,
                 verify_event_revision=True,
+            )
+            require_effective_grant_repeat(
+                session, derived.runtime._publication_metadata.history, request, record, prior
             )
     except TransactionOutcomeUnknownError as exc:
         raise ModelEmbeddingAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc

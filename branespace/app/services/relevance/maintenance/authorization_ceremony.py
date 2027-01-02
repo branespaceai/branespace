@@ -39,6 +39,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionError
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
     ScopedPermissionRevokeResult,
+    effective_scoped_grant,
 )
 
 from ..query.authorization import (
@@ -48,6 +49,7 @@ from ..query.authorization import (
     RelevanceAuthorizationCeremonyRejected,
     RelevanceAuthorizationCeremonyUnavailable,
     RelevanceGrantState,
+    retained_grant_for_revoke,
 )
 from .authorization import (
     active_relevance_host_projection_maintenance_grant,
@@ -492,6 +494,20 @@ class RelevanceMaintenanceAuthorizationCeremony:
             )
         if route.state is RelevanceMaintenanceAuthorizationState.AUTHORIZED:
             self._revoke(authority_scope_digest)
+        else:
+            scope = route.authority_scope
+            retained = retained_grant_for_revoke(
+                history=self._storage.history,
+                read=self.read_grant_state,
+                grant=scope.grant,
+                scope=scope,
+            )
+            if retained is not None:
+                self._revoke(
+                    authority_scope_digest,
+                    expected_grant=scope.grant,
+                    expected_grant_state=retained,
+                )
         return self._require_postcondition(
             source_plugin_id=source_plugin_id,
             authority_scope_digest=authority_scope_digest,
@@ -524,7 +540,7 @@ class RelevanceMaintenanceAuthorizationCeremony:
             require_review_current=require_review_current,
         )
 
-    def _revoke(self, scope_digest: str) -> None:
+    def _revoke(self, scope_digest: str, *, expected_grant=None, expected_grant_state=None) -> None:
         self._mutate(
             lambda service, transaction: service.revoke_in_current_transaction(
                 scope=transaction,
@@ -538,6 +554,8 @@ class RelevanceMaintenanceAuthorizationCeremony:
                 actor_id=RELEVANCE_AUTHORIZATION_ACTOR_ID,
             ),
             failure="Relevance maintenance authority could not be revoked.",
+            expected_grant=expected_grant,
+            expected_grant_state=expected_grant_state,
         )
 
     def _capture_configuration(self, plugin_ids):
@@ -605,6 +623,10 @@ class RelevanceMaintenanceAuthorizationCeremony:
                     )
                     if applied_state[0] != record or type(applied_state[1]) is not int:
                         raise ScopedPermissionValidationError("Permission readback changed.")
+                    if effective_scoped_grant(storage.source.history, *applied_state) is None:
+                        raise RelevanceAuthorizationCeremonyConflict(
+                            "This permission predates the restore. Review the saved permission."
+                        )
                 if require_review_current is not None:
                     require_review_current(storage_session=storage.source.session)
                 # Return this writer's occurrence after commit, never a later read

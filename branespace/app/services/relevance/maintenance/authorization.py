@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from itertools import pairwise
 
 from branespace.kernel.domain.extensions.relevance_declarations import (
     MAX_ACTIVATED_RELEVANCE_SOURCES,
@@ -26,7 +27,11 @@ from branespace.kernel.domain.relevance.host_projection_maintenance_authority im
     relevance_host_projection_maintenance_grant,
     require_projection_maintenance_grant,
 )
-from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from branespace.kernel.ports.governance.permissions import (
+    ScopedPermissionGrantReadError,
+    validate_current_grant_records,
+)
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import SealedRelevanceRoute
@@ -212,30 +217,64 @@ def list_active_relevance_host_projection_maintenance_scopes(
 ) -> tuple[RelevanceHostProjectionMaintenanceAuthorityScope, ...]:
     """Read a bounded exact active-scope snapshot before any provider planning."""
 
+    history = storage.source.history
+    restored = history.transition_sequence is not None
+    # Allow room for two retained inventories alongside the current one.
+    # The extra row is a completeness sentinel, never a partial result.
+    raw_limit = MAX_ACTIVATED_RELEVANCE_SOURCES * (3 if restored else 1)
     try:
-        filters = dict(
-            caller_plugin_id=(RELEVANCE_HOST_PROJECTION_MAINTENANCE_CALLER_PLUGIN_ID),
-            capability_name=(RELEVANCE_HOST_PROJECTION_MAINTENANCE_PERMISSION_NAME),
-            risk_class=(RELEVANCE_HOST_PROJECTION_MAINTENANCE_REQUIRED_RISK_CLASS),
+        records = storage.grants.list_current_grants(
+            caller_plugin_id=RELEVANCE_HOST_PROJECTION_MAINTENANCE_CALLER_PLUGIN_ID,
+            capability_name=RELEVANCE_HOST_PROJECTION_MAINTENANCE_PERMISSION_NAME,
+            risk_class=RELEVANCE_HOST_PROJECTION_MAINTENANCE_REQUIRED_RISK_CLASS,
             status=ScopedPermissionGrantStatus.ACTIVE,
-            limit=MAX_ACTIVATED_RELEVANCE_SOURCES + 1,
+            limit=raw_limit + 1,
         )
-        records = storage.grants.list_current_grants(**filters)
-    except (ScopedPermissionGrantReadError, TypeError, ValueError) as exc:
+        if type(records) is not tuple:
+            raise ScopedPermissionGrantReadError("Invalid maintenance grant inventory.")
+        if len(records) > raw_limit:
+            raise RelevanceHostProjectionPermissionUnavailable(
+                "relevance maintenance permission registry exceeds its discovery bound"
+            )
+        scopes = tuple(
+            require_relevance_host_projection_maintenance_scope_record(
+                record=record, authority_scope_digest=record.authority_scope_digest
+            )
+            for record in records
+        )
+        if any(a.authority_scope_digest >= b.authority_scope_digest for a, b in pairwise(records)):
+            raise ScopedPermissionGrantReadError("Unordered maintenance grants.")
+        if restored and records:
+            scopes = _effective_maintenance_scopes(storage.grants, history, records, scopes)
+    except (ScopedPermissionGrantReadError, AttributeError, TypeError, ValueError) as exc:
         raise RelevanceHostProjectionPermissionUnavailable(
             "relevance maintenance permission registry is unavailable"
         ) from exc
-    if len(records) > MAX_ACTIVATED_RELEVANCE_SOURCES:
+    if len(scopes) > MAX_ACTIVATED_RELEVANCE_SOURCES:
         raise RelevanceHostProjectionPermissionUnavailable(
             "relevance maintenance permission registry exceeds its active scope bound"
         )
-    return tuple(
-        require_relevance_host_projection_maintenance_scope_record(
-            record=record,
-            authority_scope_digest=record.authority_scope_digest,
-        )
-        for record in records
+    return scopes
+
+
+def _effective_maintenance_scopes(grants, history, records, scopes):
+    # Discovery has no revisions. Reconcile every occurrence in this same
+    # snapshot, including retained rows that cannot authorize planning.
+    selectors = tuple(record.to_grant() for record in records)
+    acquire = getattr(grants, "get_current_set_with_event_revisions", None)
+    pairs = (
+        acquire(grants=selectors)
+        if callable(acquire)
+        else tuple(grants.get_current_with_event_revision(**asdict(key)) for key in selectors)
     )
+    validate_current_grant_records(selectors, pairs)
+    effective = []
+    for listed, scope, (record, revision) in zip(records, scopes, pairs, strict=True):
+        if record != listed:
+            raise ScopedPermissionGrantReadError("Inconsistent maintenance grant.")
+        if effective_scoped_grant(history, record, revision) is not None:
+            effective.append(scope)
+    return tuple(effective)
 
 
 def relevance_host_projection_maintenance_scope_matches_route(

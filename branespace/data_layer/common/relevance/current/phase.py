@@ -13,7 +13,10 @@ from branespace.kernel.ports.relevance.projection_current import (
     ProjectionOperationCurrentFacts,
     ProjectionOperationCurrentRequest,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScopeError,
+)
 
 from .components import MAX_CURRENT_ROWS, CurrentComponents
 
@@ -357,5 +360,10 @@ def projection_operation_session(
                         raise CoreStorageUnavailable("Projection operation dependencies changed.")
                 finally:
                     observation._active = False
+    cleanup = getattr(session, "_fact_cleanup_receipt", None)
+    if cleanup is not None and cleanup.confirmed is not True:
+        if readonly:
+            raise CoreStorageUnavailable("Projection operation cleanup is unconfirmed.")
+        raise TransactionOutcomeUnknownError("Projection operation cleanup is unconfirmed.")
     if readonly:
         observation._completed = acquired_observation == confirmed_observation

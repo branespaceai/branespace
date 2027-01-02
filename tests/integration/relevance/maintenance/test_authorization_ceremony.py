@@ -62,6 +62,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
                 (scope.source_plugin_id,),
                 source_plugin_id=scope.source_plugin_id,
             )
+            needs_permission = ceremony.inspect()
             observed = adapter.observe(target, {}, {}, actionable=True)
             self.assertEqual(observed.states, {scope.grant: (None, None)})
             self.assertEqual(
@@ -74,6 +75,14 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
             record, revision = ceremony.read_grant_state(scope.grant)
             self.assertEqual(proof, {scope.grant: ("active", revision)})
             self.assertEqual(record.to_grant(), scope.grant)
+            self.assertEqual(
+                adapter.observe(target, {}, {}).states[scope.grant], (record, revision)
+            )
+            with (
+                patch.object(ceremony, "inspect", return_value=needs_permission),
+                self.assertRaisesRegex(ValueError, "relevance_grants_changed"),
+            ):
+                adapter.observe(target, {}, {})
             ceremony._planner.prepare_current_route.assert_not_called()
             self.assertEqual(len(read_scoped_permission_grants(database_path(home))), 1)
 
@@ -188,6 +197,28 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
                 ceremony.inspect().routes[0].state,
                 RelevanceMaintenanceAuthorizationState.AUTHORIZED,
             )
+
+    def test_missing_maintenance_revoke_remains_a_noop_in_initial_history(self):
+        with (
+            _temporary_ceremony() as (_, scope, ceremony),
+            patch.object(ceremony, "_revoke") as revoke,
+        ):
+            result = ceremony.revoke(
+                source_plugin_id=scope.source_plugin_id,
+                authority_scope_digest=scope.digest,
+                revoke_exact_scope=True,
+            )
+            self.assertIs(
+                result.routes[0].state, RelevanceMaintenanceAuthorizationState.PERMISSION_NEEDED
+            )
+            revoke.assert_not_called()
+            with self.assertRaises(RelevanceAuthorizationCeremonyConflict):
+                ceremony.revoke(
+                    source_plugin_id=scope.source_plugin_id,
+                    authority_scope_digest="sha256:" + "0" * 64,
+                    revoke_exact_scope=True,
+                )
+            revoke.assert_not_called()
 
     def test_grant_is_durable_restart_safe_separate_and_revocable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

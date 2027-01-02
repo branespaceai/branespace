@@ -14,6 +14,7 @@ from branespace.kernel.domain.extensions.plugin_settings import PluginSettingsSc
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 from ..maintenance.authorization import (
     MaintenanceAuthorizationRead,
@@ -366,7 +367,9 @@ def require_configuration_embedding_grant(*, configuration, storage, **identity)
     if len(values) != 1:
         raise ValueError("Detached planner omitted the embedding authority selector.")
     return require_embedding_grant_record(
-        record=values[0].record,
+        record=effective_scoped_grant(
+            configuration.fixed.request.history, values[0].record, values[0].event_revision
+        ),
         grant=grant,
         authority_scope=scope,
         binding_digest=identity["binding_digest"],
@@ -819,8 +822,11 @@ def _validate_closed_planning_fixed(
         coordinate.maintenance_route_digest(route.sealed_route)
     ):
         return None  # Compatibility retains its separate callback-bearing protocol.
+    maintenance = fixed.authority.scoped_grants[0]
     require_relevance_host_projection_maintenance_grant_record(
-        record=fixed.authority.scoped_grants[0].record,
+        record=effective_scoped_grant(
+            fixed.request.history, maintenance.record, maintenance.event_revision
+        ),
         authority_scope=prepared.maintenance_authority_scope,
     )
     if operation is not None:

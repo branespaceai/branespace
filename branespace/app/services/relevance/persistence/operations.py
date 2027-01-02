@@ -17,6 +17,7 @@ from branespace.kernel.domain.governance.scoped_permissions import ScopedPermiss
 from branespace.kernel.domain.relevance.query_history import query_identity_matches
 from branespace.kernel.domain.relevance.query_operations import RelevanceQueryOperationKind
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 
 class ReceiptIdentityUnavailable(ValueError):
@@ -96,13 +97,14 @@ def require_retained_query_selection(owner):
 def matching_query_grants(owner, *, storage=None, **key):
     require_retained_query_selection(owner)
     if storage is not None:
-        return _session_query_grants(storage.session, key)
+        return _session_query_grants(storage, key)
     with query_storage(owner, readonly=True) as storage, storage.snapshot():
-        return _session_query_grants(storage.session, key)
+        return _session_query_grants(storage, key)
 
 
-def _session_query_grants(session, key):
-    record, _ = session.scoped_permissions.get_current_with_event_revision(**key)
+def _session_query_grants(storage, key):
+    state = storage.session.scoped_permissions.get_current_with_event_revision(**key)
+    record = effective_scoped_grant(storage.history, *state)
     return (
         ()
         if record is None or record.status is not ScopedPermissionGrantStatus.ACTIVE
@@ -129,6 +131,7 @@ def query_grant_revision(owner, grant, *, storage=None):
     record, revision = storage.session.scoped_permissions.get_current_with_event_revision(
         **asdict(grant)
     )
+    record = effective_scoped_grant(storage.history, record, revision)
     return (
         revision
         if record is not None

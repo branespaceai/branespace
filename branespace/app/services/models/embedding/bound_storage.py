@@ -16,6 +16,7 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_REQUIRED_RISK_CLASS,
 )
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 from .bound_types import (
     _CurrentEmbeddingChild,
@@ -138,7 +139,7 @@ def read_exact_embedding_grant(
         # Pin fresh grants to its history, independently of other plugin lanes.
         session.require_coherent_read()
         session.require_observed_history(history)
-        record, _revision = session.scoped_permissions.get_current_with_event_revision(
+        record, revision = session.scoped_permissions.get_current_with_event_revision(
             caller_plugin_id=caller_plugin_id,
             capability_name=MODEL_EMBED_CAPABILITY_NAME,
             risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
@@ -149,7 +150,7 @@ def read_exact_embedding_grant(
         cleanup = getattr(session, "_fact_cleanup_receipt", None)
         if cleanup is not None and cleanup.confirmed is not True:
             raise ValueError("Embedding authority read cleanup is unconfirmed.")
-    return record
+    return effective_scoped_grant(history, record, revision)
 
 
 @dataclass(frozen=True, slots=True)

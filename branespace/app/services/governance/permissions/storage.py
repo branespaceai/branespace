@@ -1,6 +1,7 @@
 """Selected, pinned persistence for the existing personal permission owner."""
 
 from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import asdict
 
 from branespace.app.runtime.storage.selection import (
     admitted_publication_read,
@@ -10,6 +11,10 @@ from branespace.app.runtime.storage.selection import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
+)
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrantStatus,
+    ScopedPermissionValidationError,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import (
@@ -24,6 +29,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionError,
     TransactionOutcomeUnknownError,
 )
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 
 @contextmanager
@@ -287,6 +293,38 @@ def read_published_scoped_admission(
         return result
     except Exception as exc:
         raise ScopedPermissionGrantReadError("Exact authority is unavailable.") from exc
+
+
+RESTORED_GRANT_REVIEW_REQUIRED = (
+    "This permission predates the restore. Revoke the saved permission before reviewing it again."
+)
+
+
+def require_effective_grant_repeat(session, history, request, record, prior):
+    """Confirm a restored repeat against its exact occurrence in the same writer."""
+    if prior is not ScopedPermissionGrantStatus.ACTIVE or history.transition_sequence is None:
+        return
+    current, revision = session.scoped_permissions.get_current_with_event_revision(
+        **asdict(request.grant)
+    )
+    if (
+        current is None
+        or current != record
+        or current.status is not ScopedPermissionGrantStatus.ACTIVE
+        or current.to_grant() != request.grant
+        or current.authority_scope != request.authority_scope
+    ):
+        raise ScopedPermissionGrantReadError("Exact permission changed.")
+    if effective_scoped_grant(history, current, revision) is None:
+        raise ScopedPermissionValidationError(RESTORED_GRANT_REVIEW_REQUIRED)
+
+
+def effective_runtime_grants(facts):
+    """Project validated runtime evidence without changing the raw fact bundle."""
+    return tuple(
+        effective_scoped_grant(facts.request.history, fact.record, fact.event_revision)
+        for fact in facts.scoped_grants
+    )
 
 
 @contextmanager

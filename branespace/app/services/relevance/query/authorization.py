@@ -33,6 +33,8 @@ from branespace.kernel.domain.relevance.query_v1 import (
     validate_relevance_query_request_for_grant,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 from ..sources.routes import SealedRelevanceRoute
 
@@ -196,6 +198,19 @@ class RelevanceAuthorizationInspector(Protocol):
     ) -> RelevanceAuthorizationInspection: ...
 
 
+def retained_grant_for_revoke(*, history, read, grant, scope):
+    """Select only the exact inactive historical grant for explicit owner revocation."""
+    if history is None or history.transition_sequence is None:
+        return None
+    state = read(grant)
+    record, revision = state
+    if record is None or effective_scoped_grant(history, record, revision) is not None:
+        return None
+    if record.to_grant() != grant or record.authority_scope != scope.payload:
+        raise RelevanceAuthorizationCeremonyConflict("Reviewed relevance permission changed.")
+    return state
+
+
 class RelevanceAuthorizationCeremony:
     """Derive scopes server-side and mutate only the selected exact current route."""
 
@@ -205,6 +220,7 @@ class RelevanceAuthorizationCeremony:
         inspector: RelevanceAuthorizationInspector,
         change_authority: Callable[..., RelevanceGrantState | None],
         read_grant_state: Callable[[ScopedPermissionGrant], RelevanceGrantState] | None = None,
+        history: CoreHistoryAdmission | None = None,
     ) -> None:
         if not callable(getattr(inspector, "inspect_authorization", None)):
             raise TypeError("relevance authorization inspector is unavailable")
@@ -213,6 +229,7 @@ class RelevanceAuthorizationCeremony:
             raise TypeError("relevance authorization mutation is unavailable")
         self._apply_change = change_authority
         self._read_grant_state = read_grant_state
+        self._history = history
 
     def read_grant_state(self, grant: ScopedPermissionGrant) -> RelevanceGrantState:
         """Read the exact canonical occurrence without granting or querying content."""
@@ -356,11 +373,26 @@ class RelevanceAuthorizationCeremony:
             raise RelevanceAuthorizationCeremonyRejected(
                 "The selected relevance route has no revocable authority."
             )
+        scope = route.authority_scope
+        if scope is None:
+            raise RelevanceAuthorizationCeremonyConflict("Relevance authority scope changed.")
         if route.state is RelevanceAuthorizationRouteState.AUTHORIZED:
-            scope = route.authority_scope
-            if scope is None:
-                raise RelevanceAuthorizationCeremonyConflict("Relevance authority scope changed.")
             self._change(scope, active=False)
+        else:
+            retained = retained_grant_for_revoke(
+                history=self._history,
+                read=self.read_grant_state,
+                grant=ScopedPermissionGrant(
+                    SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
+                    RELEVANCE_QUERY_CAPABILITY_NAME,
+                    RELEVANCE_QUERY_REQUIRED_RISK_CLASS,
+                    RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID,
+                    scope.digest,
+                ),
+                scope=scope,
+            )
+            if retained is not None:
+                self._change(scope, active=False, expected_grant_state=retained)
         return self._require_postcondition(
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,

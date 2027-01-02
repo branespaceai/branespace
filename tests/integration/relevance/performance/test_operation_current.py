@@ -107,6 +107,39 @@ class SQLiteProjectionCurrentTests(unittest.TestCase):
         self.assertIsNotNone(provider.expected_revision)
         self.storage = RelevanceProjectionStorage(self.fixture.home, storage_provider=provider)
 
+    def test_unconfirmed_native_cleanup_withholds_operation_read_and_write(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+
+        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+        self._use_selected_retention()
+        provider = self.storage.provider
+        native = type(provider).phase_session
+        finished = []
+
+        @contextmanager
+        def unconfirmed(selected, **options):
+            with native(selected, **options) as owner:
+                yield owner
+            owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+            finished.append(options["readonly"])
+
+        with patch.object(type(provider), "phase_session", unconfirmed):
+            for readonly, error in (
+                (True, CoreStorageUnavailable),
+                (False, TransactionOutcomeUnknownError),
+            ):
+                with (
+                    self.subTest(readonly=readonly),
+                    self.assertRaises(error),
+                    provider.projection_operation_session(
+                        self.request, readonly=readonly, expected_history=self.storage.history
+                    ) as (_, _, observed),
+                ):
+                    self.assertEqual(observed.read().job.state, JobState.RUNNING)
+        self.assertEqual(finished, [True, False])
+
     def test_selected_revoked_fact_and_recovery_are_cold_and_warm_equivalent(self):
         self._use_selected_retention()
         self._permission("revoke")

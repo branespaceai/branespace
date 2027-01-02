@@ -61,6 +61,8 @@ class PostgreSQLScopedPermissionGrantStore:
             with authority_snapshot(self._connection, self._transactions):
                 rows = self._connection.execute(
                     """
+                    -- Without fresh statistics after restore a lateral lookup can
+                    -- rescan every event for this caller once per candidate.
                     WITH candidates AS MATERIALIZED (
                         SELECT * FROM scoped_permission_grants
                         WHERE caller_plugin_id COLLATE "C" = %s
@@ -69,19 +71,25 @@ class PostgreSQLScopedPermissionGrantStore:
                           AND (%s::text IS NULL OR authority_scope_schema_id COLLATE "C" = %s)
                         ORDER BY authority_scope_schema_id COLLATE "C", authority_scope_digest COLLATE "C"
                         LIMIT %s
+                    ), heads AS MATERIALIZED (
+                        SELECT (payload_json::jsonb->>'authority_scope_schema_id') COLLATE "C" AS schema_id,
+                               (payload_json::jsonb->>'authority_scope_digest') COLLATE "C" AS digest,
+                               max(sequence) AS sequence
+                        FROM events
+                        WHERE event_type IN (%s, %s)
+                          AND (payload_json::jsonb->>'caller_plugin_id') COLLATE "C" = %s
+                          AND (payload_json::jsonb->>'capability_name') COLLATE "C" = %s
+                          AND (payload_json::jsonb->>'risk_class') COLLATE "C" = %s
+                          AND (%s::text IS NULL OR
+                               (payload_json::jsonb->>'authority_scope_schema_id') COLLATE "C" = %s)
+                          AND EXISTS (SELECT 1 FROM candidates)
+                        GROUP BY 1, 2
                     )
                     SELECT g.*, e.sequence, e.event_type, e.source, e.payload_json
-                    FROM candidates AS g LEFT JOIN LATERAL (
-                        SELECT sequence, event_type, source, payload_json FROM events
-                        WHERE event_type IN (%s, %s)
-                          AND (payload_json::jsonb->>'caller_plugin_id') COLLATE "C" = g.caller_plugin_id
-                          AND (payload_json::jsonb->>'capability_name') COLLATE "C" = g.capability_name
-                          AND (payload_json::jsonb->>'risk_class') COLLATE "C" = g.risk_class
-                          AND (payload_json::jsonb->>'authority_scope_schema_id') COLLATE "C"
-                              = g.authority_scope_schema_id
-                          AND (payload_json::jsonb->>'authority_scope_digest') COLLATE "C" = g.authority_scope_digest
-                        ORDER BY sequence DESC LIMIT 1
-                    ) AS e ON TRUE
+                    FROM candidates AS g
+                    LEFT JOIN heads AS h ON h.schema_id = g.authority_scope_schema_id
+                                        AND h.digest = g.authority_scope_digest
+                    LEFT JOIN events AS e ON e.sequence = h.sequence
                     ORDER BY g.authority_scope_schema_id COLLATE "C", g.authority_scope_digest COLLATE "C"
                     """,
                     (
@@ -94,6 +102,11 @@ class PostgreSQLScopedPermissionGrantStore:
                         limit,
                         SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
                         SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+                        caller_plugin_id,
+                        capability_name,
+                        risk.value,
+                        authority_scope_schema_id,
+                        authority_scope_schema_id,
                     ),
                 ).fetchall()
                 records = tuple(_record_from_row(row) for row in rows)

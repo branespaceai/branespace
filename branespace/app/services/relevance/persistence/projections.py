@@ -6,6 +6,7 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 from ..sources.storage import (
     RelevanceSourceStorage,
@@ -72,15 +73,18 @@ class ProjectionStorageSession:
             self.current_operation is not None
             and ScopedPermissionGrant(**identity) == self.current_operation.request.grant
         ):
-            return self.current_operation.read().grant
+            facts = self.current_operation.read()
+            return effective_scoped_grant(self.source.history, facts.grant, facts.grant_revision)
         if self._planning_fixed is not None:
             self._require_planning_current()
             selector = ScopedPermissionGrant(**identity)
             for value in self._planning_fixed.authority.scoped_grants:
                 if value.selector == selector:
-                    return value.record
-        record, _ = self.grants.get_current_with_event_revision(**identity)
-        return record
+                    return effective_scoped_grant(
+                        self.source.history, value.record, value.event_revision
+                    )
+        state = self.grants.get_current_with_event_revision(**identity)
+        return effective_scoped_grant(self.source.history, *state)
 
     def acquire_planning_fixed(self, request):
         """Optional complete raw inputs; no phase or callback is hidden here."""
