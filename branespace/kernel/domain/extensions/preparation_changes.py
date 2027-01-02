@@ -4,6 +4,7 @@ A cursor names canonical store/history and an observed event prefix, never a
 transport path. These facts invalidate cached preparation; they grant no authority.
 """
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -56,7 +57,8 @@ _PROFILE_DEFAULT_EVENTS = frozenset(
         SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_CLEARED_EVENT_TYPE,
     )
 )
-_PLUGIN_EVENTS = frozenset(
+MANAGED_SKILL_ID = re.compile(r"local[.]skills[.]s[0-9a-f]{32}")
+SKILL_LIFECYCLE_EVENTS = frozenset(
     (
         PLUGIN_INSTALLED_EVENT_TYPE,
         PLUGIN_UNINSTALLED_EVENT_TYPE,
@@ -64,6 +66,10 @@ _PLUGIN_EVENTS = frozenset(
         PLUGIN_ENABLED_EVENT_TYPE,
         PLUGIN_DISABLED_EVENT_TYPE,
         PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    )
+)
+_PLUGIN_EVENTS = SKILL_LIFECYCLE_EVENTS | frozenset(
+    (
         PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
         PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
         PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
@@ -175,7 +181,20 @@ def preparation_change_keys(event_type, source, payload):
     ):
         return (("profile_default", "sequential"),)
     if event_type in _PLUGIN_EVENTS and source == PLUGIN_EVENT_SOURCE:
-        return key("plugin", "plugin_id") + key("plugin_runtime", "plugin_id")
+        plugin = key("plugin", "plugin_id")
+        digest = payload.get("managed_skill_manifest_digest")
+        if (
+            event_type in SKILL_LIFECYCLE_EVENTS
+            and MANAGED_SKILL_ID.fullmatch(payload["plugin_id"])
+            and type(digest) is str
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+            and (
+                event_type != PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE
+                or payload.get("manifest_digest") == digest
+            )
+        ):
+            return plugin
+        return plugin + key("plugin_runtime", "plugin_id")
     if event_type == PLUGIN_SETTINGS_REPLACED_EVENT_TYPE and source == PLUGIN_SETTINGS_EVENT_SOURCE:
         return key("plugin", "plugin_id")
     if event_type in _CONNECTION_EVENTS and source == CONNECTION_EVENT_SOURCE:

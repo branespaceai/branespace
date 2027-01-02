@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -88,6 +89,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.capabilities.image_generation_authority_v2 import (
     ImageGenerationAuthorityScope,
 )
@@ -212,6 +214,23 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                 self.assertTrue(
                     all(grant.grant_revision for grant in granted.review.required_grants)
                 )
+                # Restore can retain the raw occurrence without effective permission.
+                first, *others = granted.required_grants
+                restored = replace(
+                    granted,
+                    state="missing",
+                    conjunction_active=False,
+                    required_grants=(replace(first, state="missing"), *others),
+                )
+                with (
+                    patch(
+                        "branespace.app.services.extensions.management.update_setup."
+                        "permission_profiles.inspect_agent_run_model_authority",
+                        return_value=restored,
+                    ),
+                    self.assertRaisesRegex(ValueError, "profile_grants_changed"),
+                ):
+                    adapter._model(SimpleNamespace(revision="fixture"), native=native)
 
                 revoke_agent_run_model_authority(
                     **command, grant_kind="leaf_model" if native else None
@@ -233,6 +252,71 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                 )
                 self.assertTrue(repeated.already_granted)
                 self.assertEqual(repeated.review, current.review)
+
+    def test_retained_noop_cannot_commit_a_partial_grant_on_a_mixed_review(self):
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
+            home = initialized_home(Path(tmpdir))
+            runtime = _mount_runtime(stack, home)
+            stack.enter_context(
+                _prepared_authority(
+                    _prepared_selection(), _prepared_companion(), runtime.loading_result
+                )
+            )
+            extended = _selection(app_home=home, runtime=runtime)
+            selection = {
+                key: value
+                for key, value in extended.items()
+                if not key.startswith(("image_generation_", "web_search_"))
+                and "conversation_authority_" not in key
+            }
+            selection.update(
+                agent_provider_id=COMPANION_AGENT_PROVIDER_ID,
+                execution_profile=AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+            )
+            command = dict(selection, actor_id="local.node.operator")
+            original = grant_agent_run_model_authority(**command)
+            initial = runtime.loading_result._publication_metadata.history
+            # Synthetic cutover for projection only. The grant store, canonical
+            # event revisions and transaction rollback are real SQLite.
+            restored = CoreHistoryAdmission(
+                initial.identity,
+                str(uuid4()),
+                transition_event_id=str(uuid4()),
+                transition_sequence=max(
+                    row.grant_revision for row in original.review.required_grants
+                ),
+                transition_digest="1" * 64,
+                cutover_iat=1,
+                anchor_id=str(uuid4()),
+                anchor_digest="2" * 64,
+            )
+            read = model_authority._read_required_with_review
+
+            def project(store, derived, history):
+                self.assertEqual(history, initial)
+                return read(store, derived, restored)
+
+            stack.enter_context(
+                patch.object(model_authority, "_read_required_with_review", project)
+            )
+            noop = grant_agent_run_model_authority(**command, expected_review=original.review)
+            self.assertFalse(noop.conjunction_active)
+            self.assertEqual(noop.review, original.review)
+            larger = inspect_agent_run_model_authority(**extended)
+            self.assertEqual(
+                {row.state for row in larger.review.required_grants}, {"missing", "active"}
+            )
+            with self.assertRaises(AgentRunModelAuthorityRejected):
+                grant_agent_run_model_authority(
+                    **extended, actor_id="local.node.operator", expected_review=larger.review
+                )
+            self.assertEqual(inspect_agent_run_model_authority(**extended), larger)
+            revoke_agent_run_model_authority(**command)
+            mixed = inspect_agent_run_model_authority(**selection)
+            self.assertEqual({row.state for row in mixed.required_grants}, {"missing", "revoked"})
+            with self.assertRaises(AgentRunModelAuthorityRejected):
+                grant_agent_run_model_authority(**command, expected_review=mixed.review)
+            self.assertEqual(inspect_agent_run_model_authority(**selection), mixed)
 
     def test_real_http_app_surface_grants_and_selectively_revokes_v2_authority(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:

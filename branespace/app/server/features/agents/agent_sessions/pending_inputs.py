@@ -20,6 +20,7 @@ from branespace.kernel.ports.agents.personal_turns import AgentWorkAvailability
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionAttachmentSelection,
+    AgentSessionEndpointSkillRejected,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointStorageBusy,
@@ -789,6 +790,8 @@ class AppPendingInputEndpoint:
                     ),
                 )
                 return self._acknowledge(item, result)
+        except AgentSessionEndpointSkillRejected:
+            self.service.hold(item, "skill_reference_invalid")
         except Exception:
             # A turn accepted before a lost response is already linked atomically
             # by the ordinary admission transaction. Never replay an uncertain call.

@@ -23,6 +23,7 @@ from branespace.kernel.ports.external_authorizations.registrations import (
 from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationService,
     activation_candidate_for,
+    manifest_contract_digest,
     preflight_record_for,
 )
 from branespace.kernel.services.extensions.plugins.activation_current import (
@@ -32,13 +33,23 @@ from branespace.kernel.services.extensions.plugins.activation_preflight import (
     build_activation_preflight_report,
 )
 
+from .managed_skills import ManagedSkillEvents
+
 
 def activate_selected_plugin(
-    *, home, plugin_id, plugin_source_roots, actor_id, expected_identity, storage_provider
+    *,
+    home,
+    plugin_id,
+    plugin_source_roots,
+    actor_id,
+    expected_identity,
+    storage_provider,
+    require_managed_skill=False,
 ):
     # These imports avoid a module cycle with the existing public command owner.
     from .commands import (
         PluginActivationCommandError,
+        PluginLifecycleIdentityConflict,
         activation_runtime_artifact_phase_is_current,
         activation_runtime_artifact_phase_result,
         require_current_plugin_identity,
@@ -95,11 +106,21 @@ def activate_selected_plugin(
                 return False
             return True
 
+        events = ManagedSkillEvents(session, app_home, discovery, plugin_id)
+
+        def validate_writer():
+            validate_current(session)
+            events.verify(required=require_managed_skill)
+            if events.digest is not None and (
+                candidate is None
+                or candidate.manifest is None
+                or manifest_contract_digest(candidate.manifest) != events.digest
+            ):
+                raise PluginLifecycleIdentityConflict("managed skill activation changed")
+
         owner = PluginActivationService(
-            events=session.events,
-            transactions=ValidatedConfigurationTransactions(
-                session, lambda: validate_current(session)
-            ),
+            events=events,
+            transactions=ValidatedConfigurationTransactions(session, validate_writer),
         )
         result = owner.activate(
             plugin_id=plugin_id,
@@ -132,7 +153,12 @@ def activate_selected_plugin(
                 RegistrationPublicationConflict,
             ):
                 raise PluginActivationCommandError("plugin_registration_unavailable") from None
-    return PluginActivationCommandResult(**asdict(result))
+    return PluginActivationCommandResult(
+        **asdict(result),
+        managed_skill_manifest_digest=(
+            events.digest if result.activated and events.digest == result.manifest_digest else None
+        ),
+    )
 
 
 def registration_preflight_entries(entries, candidates):

@@ -12,11 +12,16 @@ from unittest.mock import patch
 
 from branespace.app.runtime.desktop import catalog
 from branespace.app.runtime.desktop.files import DesktopServiceError
+from branespace.app.services.onboarding.provider_catalog import (
+    onboarding_foundations,
+    starter_onboarding_providers,
+)
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.distribution import starter_plugins
 
 ROOT = Path(__file__).resolve().parents[4]
 PLUGIN = "ai.branespace.core.conversations"
+CALLER = "ai.branespace.core.remote_tool_catalog_caller"
 
 
 class StarterPluginPackagingTests(unittest.TestCase):
@@ -100,13 +105,18 @@ class StarterPluginPackagingTests(unittest.TestCase):
             "settings_schema": {},
         }
         (target / "plugin.json").write_text(json.dumps(manifest))
+        caller = self.repo / "catalog/caller"
+        caller.mkdir()
+        shutil.copyfile(
+            ROOT / "plugins/core.remote_tool_catalog_caller/plugin.json", caller / "plugin.json"
+        )
         self.commit()
-        host_ids = {PLUGIN, "ai.branespace.provider.computer.local_macos"}
+        host_ids = {PLUGIN, CALLER, "ai.branespace.provider.computer.local_macos"}
         with patch.object(starter_plugins, "starter_plugin_ids", return_value=host_ids):
             output = self.root / "windows-capture"
             report = capture_starter((self.source,), output)
             _files, inventory = read_starter(output / report["archive"], report["sha256"])
-            self.assertEqual(set(inventory["plugins"]), {PLUGIN, WINDOWS_COMPUTER_PLUGIN})
+            self.assertEqual(set(inventory["plugins"]), {PLUGIN, CALLER, WINDOWS_COMPUTER_PLUGIN})
             self.assertEqual(starter_plugins.starter_plugin_ids(), host_ids)
             self.assertFalse(report["qualified"])
         with self.assertRaises(FileExistsError):
@@ -124,7 +134,7 @@ class StarterPluginPackagingTests(unittest.TestCase):
     def test_missing_required_identity_refuses_an_incomplete_catalog(self):
         with (
             patch.object(starter_plugins, "starter_plugin_ids", return_value={PLUGIN, "missing"}),
-            self.assertRaisesRegex(ReleaseValidationError, "cover onboarding"),
+            self.assertRaisesRegex(ReleaseValidationError, "cover the desktop catalog"),
         ):
             self.capture()
         self.assertFalse((self.output / "starter-plugins.json").exists())
@@ -294,6 +304,12 @@ class StarterPluginPackagingTests(unittest.TestCase):
 
 
 class CatalogImportBoundaryTests(unittest.TestCase):
+    def test_only_the_catalog_caller_is_bundled_outside_onboarding(self):
+        setup = {
+            item.plugin_id for item in (*onboarding_foundations(), *starter_onboarding_providers())
+        }
+        self.assertEqual(catalog.starter_plugin_ids() - setup, {CALLER})
+
     def test_fresh_catalog_reader_does_not_load_onboarding_or_agent_execution(self):
         code = """
 import json, sys
@@ -335,6 +351,7 @@ print(json.dumps({'starter_plugins': sorted(ids), 'execution_imported': False}))
                 "ai.branespace.core.memory",
                 "ai.branespace.core.computer_resources",
                 "ai.branespace.core.tools",
+                CALLER,
                 "ai.branespace.core.spatial_semantics",
                 "ai.branespace.core.domain_records",
                 "ai.branespace.core.relevance",

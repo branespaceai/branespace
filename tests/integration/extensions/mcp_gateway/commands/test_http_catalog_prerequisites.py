@@ -178,6 +178,21 @@ class CatalogPrerequisiteHttpTests(unittest.TestCase):
         self.select(options)
         self.assertEqual(self.review(status=200)["risk_class"], "critical")
 
+    def test_absent_or_duplicate_caller_is_not_an_inactive_caller(self):
+        self.prepare(caller_state="missing")
+        self.review(status=409, detail="remote_catalog_caller_unavailable")
+        caller = self.roots[0] / "core.remote_tool_catalog_caller"
+        removed = caller.rename(self.root / "outside")
+        self.remount()
+        self.review(status=503, detail="Remote tool setup is unavailable.")
+        removed.rename(caller)
+        duplicate = shutil.copytree(caller, self.roots[0] / CALLER)
+        self.remount()
+        self.review(status=503, detail="Remote tool setup is unavailable.")
+        self.assertEqual(
+            (duplicate / "plugin.json").read_bytes(), (caller / "plugin.json").read_bytes()
+        )
+
     def test_installed_enabled_caller_needs_activation_and_preserves_choice_on_recovery(self):
         self.prepare(caller_state="enabled")
         self.review(status=409, detail="remote_catalog_caller_unavailable")

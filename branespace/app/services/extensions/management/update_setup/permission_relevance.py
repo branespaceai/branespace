@@ -98,6 +98,10 @@ class RelevancePermissions:
             source_plugin_id=source, authority_scope_digest=scope.digest, authorize_exact_scope=True
         )
         state = owner.read_grant_state(grant)
+        # A retained raw grant may no longer be effective for the inspected route.
+        active = state[0] is not None and state[0].status.value == "active"
+        if active != (route.matching_active_grant == grant):
+            raise ValueError("relevance_grants_changed")
         commitment = (item.target, scope, arguments, row)
         return PermissionObservation(commitment, (row,), {grant: state}, (method, arguments, state))
 

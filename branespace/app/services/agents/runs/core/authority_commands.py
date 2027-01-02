@@ -11,7 +11,9 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
 )
 from branespace.app.services.governance.permissions.storage import (
+    effective_runtime_grants,
     read_published_scoped_admission,
+    require_effective_grant_repeat,
     runtime_authority_snapshot,
     runtime_authority_transaction,
 )
@@ -56,6 +58,7 @@ from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDeni
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantRequest,
     ScopedPermissionGrantService,
+    effective_scoped_grant,
 )
 
 from .bindings import (
@@ -160,6 +163,9 @@ def grant_agent_run_authority(
                 request=request,
                 actor_id=actor_id,
                 verify_event_revision=True,
+            )
+            require_effective_grant_repeat(
+                session, derived.runtime._publication_metadata.history, request, record, prior
             )
     except TransactionOutcomeUnknownError as exc:
         raise AgentRunAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
@@ -353,27 +359,31 @@ def _result_from_derived_authority(
     )
 
 
-def read_current_scoped_grants(store, grants):
-    """Validate each current row against its canonical event in the caller's snapshot."""
-    return tuple(record for record, _ in read_current_grant_set(store, tuple(grants)))
+def read_current_scoped_grants(store, grants, history):
+    """Use only canonical grant occurrences effective in the caller's snapshot."""
+    return tuple(
+        effective_scoped_grant(history, *state)
+        for state in read_current_grant_set(store, tuple(grants))
+    )
 
 
-def read_required_from_store(store, derived):
+def read_required_from_store(store, derived, history):
     records = read_current_scoped_grants(
-        store, tuple(requirement.grant() for requirement in derived.requirements)
+        store, tuple(requirement.grant() for requirement in derived.requirements), history
     )
     validate_record_scopes(records, requirements=derived.requirements)
     return records
 
 
-def read_required_with_review(store, derived):
+def read_required_with_review(store, derived, history):
     states = read_current_grant_set(
         store,
         tuple(requirement.grant() for requirement in derived.requirements),
     )
     records = tuple(record for record, _ in states)
     validate_record_scopes(records, requirements=derived.requirements)
-    return records, _authority_review(derived, states)
+    effective = tuple(effective_scoped_grant(history, *state) for state in states)
+    return effective, _authority_review(derived, states)
 
 
 def read_required_snapshot(derived, *, runtime_snapshot, storage_provider):
@@ -387,7 +397,7 @@ def read_required_snapshot(derived, *, runtime_snapshot, storage_provider):
             selectors=selectors,
         )
         if facts is not NotImplemented:
-            records = tuple(f.record for f in facts.scoped_grants)
+            records = effective_runtime_grants(facts)
             validate_record_scopes(records, requirements=derived.requirements)
             return records
     with runtime_authority_snapshot(
@@ -395,7 +405,9 @@ def read_required_snapshot(derived, *, runtime_snapshot, storage_provider):
         storage_provider=storage_provider,
         runtime_loading_result=runtime,
     ) as session:
-        return read_required_from_store(session.scoped_permissions, derived)
+        return read_required_from_store(
+            session.scoped_permissions, derived, runtime._publication_metadata.history
+        )
 
 
 def validate_record_scopes(records: Sequence, *, requirements: Sequence):

@@ -15,7 +15,10 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
 )
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantRequest
+from branespace.kernel.services.permissions.scoped_grants import (
+    ScopedPermissionGrantRequest,
+    effective_scoped_grant,
+)
 
 from .dtos import FunctionToolGrantRequirement
 
@@ -114,6 +117,14 @@ def initialize_requirements(
         raise
 
 
+def _review_status(history, record, revision):
+    """Keep the saved revision available for reviewed revocation after a restore."""
+    effective = effective_scoped_grant(history, record, revision)
+    if effective is None:
+        return "missing" if record is None else "historical"
+    return effective.status.value
+
+
 def publish_inspection(owner, states):
     """Detach review metadata after its owning read has closed."""
     from .function_tool_authority import (
@@ -130,7 +141,7 @@ def publish_inspection(owner, states):
                 view=replace(
                     requirement.view,
                     requirement_id=str(uuid.uuid4()),
-                    grant_status="missing" if state[0] is None else state[0].status.value,
+                    grant_status=_review_status(owner._history, *state),
                     grant_revision=state[1],
                 ),
             )

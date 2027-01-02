@@ -32,7 +32,10 @@ from branespace.app.services.agents.sessions import (
 from branespace.app.services.agents.sessions.construction.review import (
     ConversationConstructionReviewError,
 )
-from branespace.app.services.agents.sessions.contracts.errors import AgentSessionCreationDeleted
+from branespace.app.services.agents.sessions.contracts.errors import (
+    AgentSessionCreationDeleted,
+    AgentSessionSkillRejected,
+)
 from branespace.app.services.agents.sessions.inputs.admission import _LinkedSubmission
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     AgentSessionSequentialControl,
@@ -72,6 +75,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionEndpointNotFound,
     AgentSessionEndpointOutcomeUnknown,
     AgentSessionEndpointRejected,
+    AgentSessionEndpointSkillRejected,
     AgentSessionEndpointUnavailable,
     AgentSessionMutationProjection,
     AgentSessionOutputArtifactProjection,
@@ -553,6 +557,8 @@ class AppAgentSessionEndpoint:
             raise AgentSessionEndpointNotFound(str(exc)) from None
         except AgentSessionOutcomeUnknown as exc:
             raise AgentSessionEndpointOutcomeUnknown(str(exc)) from None
+        except AgentSessionSkillRejected:
+            raise AgentSessionEndpointSkillRejected() from None
         except AgentSessionConflict as exc:
             raise AgentSessionEndpointRejected(str(exc)) from None
         except AgentSessionUnavailable as exc:

@@ -5,6 +5,11 @@ from __future__ import annotations
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 
+from branespace.app.services.agents.sessions.contracts.errors import AgentSessionSkillRejected
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+    FunctionToolRunRolesStorageBusy,
+    FunctionToolRunRolesToolsChanged,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProof,
 )
@@ -27,6 +32,22 @@ class FunctionToolWebTurnToolsChanged(FunctionToolWebTurnUnavailable):
 
 class FunctionToolWebTurnStorageBusy(FunctionToolWebTurnUnavailable):
     """The owner's pre-acceptance database wait expired and the key is unreserved."""
+
+
+class FunctionToolWebTurnSkillRejected(FunctionToolWebTurnUnavailable):
+    """The selected writer rejected the skill and the key is unreserved."""
+
+
+def submission_refusal(stage, error):
+    """Only these causes at their owning stage can prove refusal after a key check."""
+    if stage == "roles":
+        if isinstance(error, FunctionToolRunRolesToolsChanged):
+            return FunctionToolWebTurnToolsChanged()
+        if isinstance(error, FunctionToolRunRolesStorageBusy):
+            return FunctionToolWebTurnStorageBusy()
+    if stage == "submission" and type(error) is AgentSessionSkillRejected:
+        return FunctionToolWebTurnSkillRejected()
+    return None
 
 
 class _FunctionToolInitialApprovalExpired(FunctionToolWebTurnUnavailable):

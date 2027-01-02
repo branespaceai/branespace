@@ -440,6 +440,21 @@ class SQLiteLaunchTests(SelectedLaunchContract, unittest.TestCase):
 
     reopen = test_profile.SQLiteProfileTests.reopen
 
+    def test_web_skill_uses_the_prepared_tool_roots_and_preserves_the_receipt(self):
+        from branespace.app.services.agents.sessions.lifecycle import submission
+
+        self.arrange_intake()
+        self.intake["text_blocks"] = ("Use $selected-review to check a $100k budget.",)
+        roles, _ = initial.LiveOwnerContract.web_roles(self)
+        first, claimed = initial.LiveOwnerContract.submit_web(self, roles)
+        self.assertEqual(first.turn.turn_id, claimed.turn_id)
+        self.assertEqual(first.turn.submitted_text_blocks, self.intake["text_blocks"])
+        with patch.object(submission, "installed_skills_in_session", side_effect=AssertionError):
+            duplicate, second_claim = initial.LiveOwnerContract.submit_web(self, roles)
+        self.assertTrue(duplicate.duplicate)
+        self.assertEqual(duplicate.turn, first.turn)
+        self.assertIsNone(second_claim)
+
     def test_model_claim_observes_new_steering_and_preserves_atomic_model_receipt(self):
         from branespace.app.services.agents.sessions.inputs.service import PendingInputs
         from branespace.app.services.agents.sessions.personal.storage import (

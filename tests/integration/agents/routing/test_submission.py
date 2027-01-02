@@ -32,6 +32,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 )
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionEndpointRejected,
+    AgentSessionEndpointSkillRejected,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
@@ -608,22 +609,20 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
 
     def test_late_target_receipt_can_prove_tools_changed_without_a_second_submission(self):
-        self.tools.read_submission = Mock(side_effect=FunctionToolWebEndpointToolsChanged())
-        with patch.object(
-            self.owner, "_dispatch", side_effect=FunctionToolWebEndpointOutcomeUnknown()
-        ) as dispatch:
-            self.owner.submit(**self.command)
-            self.assertTrue(self.started.wait(5))
-            final = self.wait()
-        self.assertEqual(
-            (final["state"], final["reason_code"]), ("failed", "routing_catalog_tools_changed")
+        self._assert_late_refusal(
+            FunctionToolWebEndpointToolsChanged(), "routing_catalog_tools_changed"
         )
-        self.assertIsNone(final["submission"])
-        dispatch.assert_called_once()
-        self.tools.read_submission.assert_called_once()
 
     def test_storage_refusal_on_receipt_readback_preserves_reason_without_replaying(self):
-        self.tools.read_submission = Mock(side_effect=FunctionToolWebEndpointStorageBusy())
+        self._assert_late_refusal(
+            FunctionToolWebEndpointStorageBusy(), "routing_target_storage_busy"
+        )
+
+    def test_late_skill_refusal_fails_without_replaying(self):
+        self._assert_late_refusal(AgentSessionEndpointSkillRejected(), "routing_target_rejected")
+
+    def _assert_late_refusal(self, error, reason):
+        self.tools.read_submission = Mock(side_effect=error)
         with patch.object(
             self.owner, "_dispatch", side_effect=FunctionToolWebEndpointOutcomeUnknown()
         ) as dispatch:
@@ -631,9 +630,7 @@ class RoutingSubmissionTests(unittest.TestCase):
             self.assertTrue(self.started.wait(5))
             final = self.wait()
             self.assertEqual(self.owner.submit(**self.command)["attempt_id"], final["attempt_id"])
-        self.assertEqual(
-            (final["state"], final["reason_code"]), ("failed", "routing_target_storage_busy")
-        )
+        self.assertEqual((final["state"], final["reason_code"]), ("failed", reason))
         self.assertIsNone(final["submission"])
         self.assertEqual(len(self.calls), 1)
         dispatch.assert_called_once()

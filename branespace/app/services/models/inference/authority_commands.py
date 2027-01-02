@@ -10,7 +10,10 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
-from branespace.app.services.governance.permissions.storage import runtime_authority_transaction
+from branespace.app.services.governance.permissions.storage import (
+    require_effective_grant_repeat,
+    runtime_authority_transaction,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
@@ -149,6 +152,9 @@ def grant_model_inference_authority(
                 request=request,
                 actor_id=actor_id,
                 verify_event_revision=True,
+            )
+            require_effective_grant_repeat(
+                session, derived.runtime._publication_metadata.history, request, record, prior
             )
     except TransactionOutcomeUnknownError:
         raise ModelInferenceAuthorityOutcomeUnknown(

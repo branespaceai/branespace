@@ -22,6 +22,34 @@ MODEL_DIGEST = "a" * 64
 
 
 class ScriptedOllamaTests(unittest.TestCase):
+    def test_guarded_generation_requires_both_controls_to_be_false(self) -> None:
+        turn = SemanticScenario("guarded", "Shared subject")
+        stream = replace(happy_scenario(model_id=MODEL_ID), hold_after_chunks=None)
+        guarded = {"truncate": False, "shift": False}
+        invalid = (
+            {"truncate": False},
+            {"shift": False},
+            {**guarded, "unexpected": False},
+            *({**guarded, key: value} for key in guarded for value in (True, 0, None)),
+        )
+        for role, scenario, request in (
+            ("agent", turn, _semantic_request(turn, "agent")),
+            ("memory", turn, _semantic_request(turn, "memory")),
+            ("stream", stream, {"model": MODEL_ID, "prompt": turn.goal, "stream": True}),
+        ):
+            with (
+                self.subTest(role=role),
+                scripted_ollama(
+                    model_id=MODEL_ID, model_digest=MODEL_DIGEST, semantic_turns=role != "stream"
+                ) as peer,
+            ):
+                peer.enqueue(scenario)
+                for flags in (*invalid, guarded):
+                    with self.subTest(flags=flags):
+                        body = json.dumps({**request, **flags}).encode()
+                        status, _ = _raw_request(peer.base_url, "/api/generate", body)
+                        self.assertEqual(status, 200 if flags is guarded else 400)
+
     def test_semantic_agent_and_memory_calls_complete_one_scenario_in_either_order(self) -> None:
         for first in ("agent", "memory"):
             with (

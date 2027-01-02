@@ -1,4 +1,4 @@
-"""Copy the onboarding source set from pinned Git catalogs or explicit plugin.json paths.
+"""Copy the desktop source set from pinned Git catalogs or explicit plugin.json paths.
 
 No download, dependency installation, plugin import or lifecycle mutation occurs.
 The audit inventory describes these R&D bundle inputs; it is not a release receipt.
@@ -202,7 +202,7 @@ def capture_starter_plugins(
                 }
         del files
     if set(records) != required:
-        raise ReleaseValidationError("starter plugin sources do not cover onboarding")
+        raise ReleaseValidationError("starter plugin sources do not cover the desktop catalog")
     # No output until all repositories, pins and declarations have passed.
     root.mkdir(mode=0o700)
     for group in ("stewards", "runtimes"):

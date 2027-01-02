@@ -61,6 +61,7 @@ from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDeni
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantRequest,
     ScopedPermissionGrantService,
+    effective_scoped_grant,
 )
 
 from .dtos import FunctionToolAuthorityCatalogExpired as FunctionToolAuthorityCatalogExpired
@@ -507,7 +508,7 @@ class FunctionToolProfileAuthority:
         raise FunctionToolAuthorityConflict("tool_profile_requirement_unavailable")
 
     def _require_revisions(self, action, payload, requirements, states):
-        for requirement, (_, revision) in zip(requirements, states, strict=True):
+        for requirement, (record, revision) in zip(requirements, states, strict=True):
             expected = (
                 requirement.view.grant_revision
                 if action == "authorize_all"
@@ -515,6 +516,14 @@ class FunctionToolProfileAuthority:
             )
             if revision != expected:
                 raise FunctionToolAuthorityConflict("tool_profile_grant_revision_conflict")
+            # Granting an already-active record adds no event. A restored approval
+            # needs a reviewed revoke first, even when other rows are missing.
+            if (
+                action == "authorize_all"
+                and record is not None
+                and effective_scoped_grant(self._history, record, revision) is None
+            ):
+                raise FunctionToolAuthorityConflict("tool_profile_grant_reconfirmation_required")
 
     def _read_states(self, grants, requirements):
         selectors = tuple(item.request.grant for item in requirements)

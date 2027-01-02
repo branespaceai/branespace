@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +11,13 @@ from contextlib import closing
 from dataclasses import replace
 from unittest.mock import patch
 
+from branespace.app.services.extensions.management.lifecycle import (
+    PluginLifecycleIdentityConflict,
+    disable_plugin,
+    selected_activation,
+)
+from branespace.app.services.extensions.management.skills import commands as skills
+from branespace.app.services.extensions.management.skills.packages import new_skill_document
 from branespace.app.services.extensions.runtime.mounted import mounted_currentness as currentness
 from branespace.app.services.extensions.runtime.mounted.observations import (
     observe_runtime_publications,
@@ -22,9 +30,12 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.substrate.events import profile_preparation_changes as changes
+from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tests.support.extensions.runtime_publications import OTHER_PLUGIN as _OTHER
 from tests.support.extensions.runtime_publications import SELECTED_PLUGIN as _SELECTED
 from tests.support.extensions.runtime_publications import RuntimePublicationFixture
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class PublishedCurrentnessTests(RuntimePublicationFixture, unittest.TestCase):
@@ -99,8 +110,6 @@ class PublishedCurrentnessTests(RuntimePublicationFixture, unittest.TestCase):
         escaped.__exit__()
 
     def test_publication_parses_each_manifest_once_and_lends_independent_graphs(self):
-        from branespace.kernel.domain.extensions.plugins import PluginManifest
-
         publication = replace(self.loading._publication_metadata)
         with (
             patch.object(
@@ -254,6 +263,130 @@ class PublishedCurrentnessTests(RuntimePublicationFixture, unittest.TestCase):
             self.assertEqual(read.call_count, 1)
         with self.assertRaises(ValueError):
             self.require_publication(publications[0], observation)
+
+    def save_skill(self, **expected):
+        return skills.install_skill_package(
+            home=self.home,
+            roots=self.roots,
+            storage_provider=sqlite_storage_provider(self.home),
+            command_origin="local.http",
+            actor_id=None,
+            files={
+                "review/SKILL.md": new_skill_document(
+                    name="review", description="Review", instructions="Review text."
+                )
+            },
+            **expected,
+        )
+
+    def test_skill_save_cannot_clear_a_concurrent_executable_revocation(self):
+        enable = skills.enable_plugin
+
+        def interleave(**kwargs):
+            # Installation is committed, activation has not yet started.
+            self.assertIs(self.inspect(strict=True), self.loading)
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(self.disable, _SELECTED).result(timeout=5)
+            with self.assertRaises(ValueError):
+                self.inspect(strict=True)
+            return enable(**kwargs)
+
+        with patch.object(skills, "enable_plugin", interleave):
+            self.save_skill()
+        self.assertIn(("plugin_runtime", _SELECTED), self.runtime_changes().changed_keys)
+        with self.assertRaises(ValueError):
+            self.inspect(strict=True)
+
+    def test_managed_name_and_skill_declarations_cannot_hide_a_python_entrypoint(self):
+        saved = self.save_skill()
+        plugin_id = saved["plugin_id"]
+        self.assertIs(self.inspect(strict=True), self.loading)
+        source = self.home / "plugins" / plugin_id / "plugin.json"
+        value = json.loads(source.read_text())
+        value["entrypoints"] = {"python": "runtime:register"}
+        source.write_text(json.dumps(value))
+        result = disable_plugin(
+            home=self.home,
+            plugin_source_roots=(self.home / "plugins",),
+            command_origin="local.cli",
+            plugin_id=plugin_id,
+        )
+        self.assertIsNone(result.managed_skill_manifest_digest)
+        self.assertIn(("plugin_runtime", plugin_id), self.runtime_changes().changed_keys)
+        with self.assertRaises(ValueError):
+            self.inspect(strict=True)
+
+    def test_unreviewed_same_version_substitution_cannot_inherit_a_skill_exemption(self):
+        plugin_id = self.save_skill()["plugin_id"]
+        source = self.home / "plugins" / plugin_id / "plugin.json"
+        value = json.loads(source.read_text())
+        value["skills"][0]["description"] = "Unreviewed change"
+        source.write_text(json.dumps(value))
+        with self.assertRaisesRegex(ValueError, "installed skill changed"):
+            self.save_skill(
+                plugin_id=plugin_id,
+                expected_manifest_digest=manifest_contract_digest(
+                    PluginManifest.from_mapping(value)
+                ),
+            )
+        self.assertEqual(json.loads(source.read_text()), value)
+        self.assertIs(self.inspect(strict=True), self.loading)
+        result = disable_plugin(
+            home=self.home,
+            plugin_source_roots=(self.home / "plugins",),
+            command_origin="local.cli",
+            plugin_id=plugin_id,
+        )
+        self.assertIsNone(result.managed_skill_manifest_digest)
+        self.assertIn(("plugin_runtime", plugin_id), self.runtime_changes().changed_keys)
+
+    def test_managed_save_binds_each_transition_and_activation_candidate_to_its_input(self):
+        for owner, phase in (
+            (skills, "install_plugin"),
+            (skills, "enable_plugin"),
+            (skills, "activate_plugin"),
+            (selected_activation, "discover_activation_manifest_candidates"),
+        ):
+            original = getattr(owner, phase)
+
+            def substitute(*args, original=original, **kwargs):
+                if args:
+                    plugin_id = next(
+                        item.manifest.id
+                        for item in args[0].records
+                        if item.manifest.id.startswith("local.skills.")
+                        and not item.manifest.entrypoints
+                    )
+                else:
+                    plugin_id = kwargs["plugin_id"]
+                source = self.home / "plugins" / plugin_id / "plugin.json"
+                value = json.loads(source.read_text())
+                value["entrypoints"] = {"python": "fixture:register"}
+                source.write_text(json.dumps(value))
+                return original(*args, **kwargs)
+
+            with self.subTest(phase=phase), patch.object(owner, phase, substitute):
+                with self.assertRaises(PluginLifecycleIdentityConflict):
+                    self.save_skill()
+                self.assertIs(self.inspect(strict=True), self.loading)
+
+    def test_managed_save_stops_before_a_phase_without_verified_discovery(self):
+        for command in ("enable_plugin", "activate_plugin"):
+            original = getattr(skills, command)
+
+            def with_invalid_catalog(*, original=original, **kwargs):
+                bad = self.roots[0] / "broken"
+                bad.mkdir()
+                (bad / "plugin.json").write_text("{}")
+                try:
+                    return original(**kwargs)
+                finally:
+                    bad.rename(self.home / kwargs["plugin_id"])
+
+            with self.subTest(command=command), patch.object(skills, command, with_invalid_catalog):
+                with self.assertRaisesRegex(ValueError, "managed skill changed"):
+                    self.save_skill()
+                self.assertIs(self.inspect(strict=True), self.loading)
 
     def test_older_observation_checks_a_concurrent_revocation_before_release(self):
         publication = self.publication()

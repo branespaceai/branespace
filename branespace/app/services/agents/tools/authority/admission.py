@@ -94,6 +94,7 @@ from branespace.kernel.ports.substrate.transactions import (
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 from .package_evidence import (
     FunctionToolAdmissionError,
@@ -927,7 +928,8 @@ class FunctionToolRunAdmission:
             authority_scope_digest=facts.digest,
         )
         store = phase.session.scoped_permissions
-        record, _ = store.get_current_with_event_revision(**key) if _current is None else _current
+        current = store.get_current_with_event_revision(**key) if _current is None else _current
+        record = effective_scoped_grant(self._history, *current)
         if record is None or record.status is not ScopedPermissionGrantStatus.ACTIVE:
             raise FunctionToolAdmissionError("tool_scoped_grant_required")
         if canonical_json_bytes(record.authority_scope) != facts.payload_bytes:

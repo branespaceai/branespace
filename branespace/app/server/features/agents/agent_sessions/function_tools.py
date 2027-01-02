@@ -19,6 +19,7 @@ from branespace.app.services.agents.sessions.runtime.function_tool_web import (
     FunctionToolWebTurn,
     FunctionToolWebTurnDecisionConflict,
     FunctionToolWebTurnOutcomeUnknown,
+    FunctionToolWebTurnSkillRejected,
     FunctionToolWebTurnStorageBusy,
     FunctionToolWebTurnToolsChanged,
     FunctionToolWebTurnUnavailable,
@@ -58,6 +59,9 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
+    AgentSessionEndpointSkillRejected,
+)
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
@@ -697,6 +701,8 @@ def _errors():
         raise FunctionToolWebEndpointOutcomeUnknown() from None
     except WorkspaceConversationMismatch:
         raise WorkspaceConversationUnavailable() from None
+    except FunctionToolWebTurnSkillRejected:
+        raise AgentSessionEndpointSkillRejected() from None
     except FunctionToolWebTurnToolsChanged:
         raise FunctionToolWebEndpointToolsChanged() from None
     except FunctionToolWebTurnStorageBusy:

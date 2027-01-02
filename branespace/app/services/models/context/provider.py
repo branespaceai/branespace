@@ -27,6 +27,8 @@ from branespace.kernel.domain.model_context.contracts import (
 )
 from branespace.kernel.domain.model_context.native_request import native_request_bytes
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 
 class ContextAuthorityDenied(ContextBudgetError):
@@ -477,12 +479,15 @@ def _require_scoped_context_grant(authority, selector, payload):
     if len(values) != 1 or type(values[0]) is not RuntimeScopedGrantFacts:
         raise ContextBudgetError("context grant evidence unavailable")
     value = values[0]
-    record = value.record
+    try:
+        record = effective_scoped_grant(
+            authority.request.history, value.record, value.event_revision
+        )
+    except ScopedPermissionGrantReadError as error:
+        raise ContextBudgetError("context grant evidence unavailable") from error
     if (
         record is None
         or record.status is not ScopedPermissionGrantStatus.ACTIVE
-        or type(value.event_revision) is not int
-        or value.event_revision <= 0
         or any(
             getattr(record, key) != getattr(selector, key)
             for key in (

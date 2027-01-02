@@ -20,6 +20,7 @@ from branespace.data_layer.common.transactions.phase import (
     observed_preparation_cursor,
     read_observed_record,
 )
+from branespace.data_layer.common.transactions.query_parts.skill_events import runtime_event_guard
 from branespace.data_layer.postgresql.database.connection import runtime_connection
 from branespace.data_layer.postgresql.runtime.history import read_current_admission
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
@@ -378,7 +379,8 @@ def _read(
     suffix = (
         "FROM events WHERE sequence > %s AND sequence <= %s "
         "AND (event_type = ANY(%s) OR source = ANY(%s)) "
-        "ORDER BY sequence LIMIT %s"
+        + (runtime_event_guard("postgresql") if runtime_only else "")
+        + "ORDER BY sequence LIMIT %s"
     )
     parameters = (cursor.sequence, head[0], list(event_types), list(sources), max_events + 1)
     rows = connection.execute(

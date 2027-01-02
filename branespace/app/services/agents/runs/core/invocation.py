@@ -13,6 +13,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
 )
 from branespace.app.services.governance.permissions.storage import (
+    effective_runtime_grants,
     permission_read_session,
     read_published_scoped_admission,
     runtime_authority_snapshot,
@@ -314,9 +315,7 @@ def read_initialized_run(preparation, locator):
         return NotImplemented
     authority, run = combined
     try:
-        require_exact_agent_run_grant_records(
-            binding, tuple(fact.record for fact in authority.scoped_grants)
-        )
+        require_exact_agent_run_grant_records(binding, effective_runtime_grants(authority))
     except AgentRunAuthorityUnavailable:
         binding = None
     return run, binding
@@ -405,7 +404,7 @@ def require_exact_agent_run_grants(
             )
             if facts is not NotImplemented:
                 return require_exact_agent_run_grant_records(
-                    prepared, tuple(f.record for f in facts.scoped_grants)
+                    prepared, effective_runtime_grants(facts)
                 )
         # A supplied session belongs to the enclosing fresh boundary. Never
         # retain it or carry its grant result into another operation.
@@ -450,7 +449,9 @@ def exact_agent_run_grant_selectors(prepared):
 def _require_exact_agent_run_grants_in_session(session, prepared) -> None:
     session.require_coherent_read()
     records = read_current_scoped_grants(
-        session.scoped_permissions, exact_agent_run_grant_selectors(prepared)
+        session.scoped_permissions,
+        exact_agent_run_grant_selectors(prepared),
+        session.require_observed_history(session.admitted_history),
     )
     require_exact_agent_run_grant_records(prepared, records)
 
@@ -638,7 +639,7 @@ def require_initial_grants(*, home, runtime, prepared, storage_provider):
             exact,
             requirements,
             selectors,
-            tuple(f.record for f in facts.scoped_grants),
+            effective_runtime_grants(facts),
         )
     with permission_read_session(home, storage_provider, runtime_loading_result=runtime) as session:
         try:
@@ -664,7 +665,9 @@ def _require_grant_set(session, runtime, prepared, exact, requirements, selector
     )
 
     try:
-        rows = read_current_scoped_grants(session.scoped_permissions, selectors)
+        rows = read_current_scoped_grants(
+            session.scoped_permissions, selectors, runtime._publication_metadata.history
+        )
     except (
         PermissionGrantReadError,
         ScopedPermissionGrantReadError,
@@ -678,7 +681,9 @@ def _require_grant_set(session, runtime, prepared, exact, requirements, selector
         # On a failed combined acquisition preserve the separate owners' original
         # classifications. A malformed history-only fact is storage unavailability.
         try:
-            leaf = read_current_scoped_grants(session.scoped_permissions, exact)
+            leaf = read_current_scoped_grants(
+                session.scoped_permissions, exact, runtime._publication_metadata.history
+            )
             require_exact_agent_run_grant_records(prepared, leaf)
         except (PermissionGrantReadError, ScopedPermissionGrantReadError) as exc:
             raise AgentRunAuthorityUnavailable("Exact agent run authority is unavailable.") from exc
@@ -747,7 +752,7 @@ def current_model_disclosure(
                 exact,
                 history,
                 grants,
-                tuple(f.record for f in facts.scoped_grants),
+                effective_runtime_grants(facts),
             )
         except AgentRunAuthorityUnavailable:
             return "authority_denied"

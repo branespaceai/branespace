@@ -101,6 +101,7 @@ def compose_agent_run_metadata_endpoints(
         presenter_registry=presenter_registry,
         shell_origin=shell_origin,
         storage_context=sequential_storage_context,
+        expected_history=expected_history,
     )
     return {
         "agent_run_model_authority_endpoint": AppAgentRunModelAuthorityEndpoint(

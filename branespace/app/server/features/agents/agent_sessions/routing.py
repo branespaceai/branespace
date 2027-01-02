@@ -61,6 +61,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnk
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionAttachmentSelection,
     AgentSessionEndpointRejected,
+    AgentSessionEndpointSkillRejected,
     AgentSessionTurnSubmissionProjection,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
@@ -667,8 +668,8 @@ class AppRoutingSessionEndpoint:
                     dispatch(record, selected, command, surface)
             except FunctionToolWebEndpointOutcomeUnknown:
                 self._observe_target_receipt(record, surface, cancellation, deadline)
-            except FunctionToolWebEndpointToolsChanged:
-                raise  # Its Conflict base is caught below; preserve the specific refusal.
+            except FunctionToolWebEndpointToolsChanged, AgentSessionEndpointSkillRejected:
+                raise  # Handle these proofs identically on dispatch and late receipt.
             except AgentSessionEndpointRejected, FunctionToolWebEndpointConflict:
                 self._finish(record.attempt_id, "failed", "routing_target_rejected")
                 return
@@ -682,6 +683,8 @@ class AppRoutingSessionEndpoint:
             # The target proves this key was never accepted. This can arrive
             # in the first response or when observing that same owner's receipt.
             self._finish(record.attempt_id, "failed", "routing_catalog_tools_changed")
+        except AgentSessionEndpointSkillRejected:
+            self._finish(record.attempt_id, "failed", "routing_target_rejected")
         except FunctionToolWebEndpointStorageBusy:
             self._finish(record.attempt_id, "failed", "routing_target_storage_busy")
         except Exception as error:

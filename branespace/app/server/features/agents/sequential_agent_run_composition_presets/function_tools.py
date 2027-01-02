@@ -58,6 +58,7 @@ def compose_preset_endpoints(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     *,
+    expected_history,
     presenter_registry=None,
     shell_origin=None,
     storage_context=None,
@@ -73,6 +74,7 @@ def compose_preset_endpoints(
         presenter_registry=presenter_registry,
         shell_origin=shell_origin,
         storage_provider=None if storage_context is None else storage_context.provider,
+        expected_history=expected_history,
     )
 
 

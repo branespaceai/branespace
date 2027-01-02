@@ -84,6 +84,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 )
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.extensions.runtime import read_job_and_run
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 from .lifecycle import FunctionToolSessionUnavailable, _FunctionToolTurnCurrentness
 
@@ -574,9 +575,10 @@ class FunctionToolRunCurrentness:
         selected.storage.require_phase(phase)
         facts = self._execution_facts
         records = read_model_grants(phase.session.scoped_permissions, facts)
-        for expected, (record, _) in zip(
+        for expected, current in zip(
             (facts.model_scope, facts.context_scope), records, strict=True
         ):
+            record = effective_scoped_grant(selected.storage.history, *current)
             if (
                 record is None
                 or record.status is not ScopedPermissionGrantStatus.ACTIVE
@@ -598,7 +600,7 @@ class FunctionToolRunCurrentness:
         selected = self._selected if persistence is None else persistence
         selected.storage.require_phase(phase)
         grants = phase.session.scoped_permissions
-        record, _ = (
+        current = (
             _current
             if _current is not None
             else grants.get_current_with_event_revision(
@@ -609,6 +611,7 @@ class FunctionToolRunCurrentness:
                 authority_scope_digest=authority.digest,
             )
         )
+        record = effective_scoped_grant(selected.storage.history, *current)
         if (
             record is None
             or record.status is not ScopedPermissionGrantStatus.ACTIVE

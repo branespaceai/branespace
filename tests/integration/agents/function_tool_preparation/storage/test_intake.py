@@ -304,6 +304,14 @@ class IntakeContract(fixture.ProfileFixture):
         self.assertEqual(self.source.requests(), [])
         self.assertFalse(self.source.computer_calls.exists())
 
+    def test_cli_skill_selection_cannot_skip_the_catalog_for_the_fixed_writer(self):
+        self.arrange_intake()
+        before = self.events()
+        with self.assertRaisesRegex(AgentSessionConflict, "Skill 'missing' is unavailable"):
+            submit_function_tool_cli_turn(**(self.intake | {"text_blocks": ("$missing",)}))
+        self.assertEqual(self.events(), before)
+        self.assertEqual(self.source.requests(), [])
+
     def test_duplicate_returns_one_existing_turn_without_a_new_claim(self):
         self.arrange_intake()
         first, claimed = submit_function_tool_cli_turn(**self.intake)

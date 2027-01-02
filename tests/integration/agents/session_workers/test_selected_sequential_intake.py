@@ -161,6 +161,14 @@ class SelectedSequentialIntakeContract:
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
             return session.events.list_events()
 
+    def test_invalid_skill_refuses_before_acceptance_with_no_private_text(self):
+        self.arrange()
+        before = self.events()
+        rejected = self.submit(goal=[{"type": "text", "text": "Use $private-reference"}])
+        self.assertEqual(rejected.status_code, 422)
+        self.assertEqual(rejected.json(), {"detail": "skill_reference_invalid"})
+        self.assertEqual(self.events(), before)
+
     def test_acceptance_and_replay_preserve_captured_limits_after_reopen(self):
         self.arrange()
         self.set_policy(4, 900)

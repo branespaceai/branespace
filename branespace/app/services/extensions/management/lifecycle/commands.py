@@ -66,6 +66,7 @@ from .dtos import (
     PluginLifecycleChangeResult,
     PluginLifecycleExpectedIdentity,
 )
+from .managed_skills import ManagedSkillEvents
 
 
 class PluginInstallError(RuntimeError):
@@ -143,6 +144,8 @@ def install_plugin(
     actor_id: str | None = None,
     expected_identity: PluginLifecycleExpectedIdentity | None = None,
     storage_provider: PluginConfigurationProvider | None = None,
+    previous_skill_manifest=None,
+    require_managed_skill: bool = False,
 ) -> PluginInstallResult:
     require_plugin_command_allowed(
         PLUGIN_INSTALL_COMMAND,
@@ -159,6 +162,7 @@ def install_plugin(
             provider.session() as session,
         ):
             lifecycle = session.lifecycle
+            events = ManagedSkillEvents(session, app_home, discovery, plugin_id)
 
             def validate_current():
                 require_current_plugin_identity(
@@ -167,10 +171,11 @@ def install_plugin(
                     lifecycle_record=lifecycle.get(plugin_id),
                     expected_identity=expected_identity,
                 )
+                events.verify(required=require_managed_skill, previous=previous_skill_manifest)
 
             service = PluginLifecycleService(
                 lifecycle=lifecycle,
-                events=session.events,
+                events=events,
                 transactions=ValidatedConfigurationTransactions(session, validate_current),
             )
             outcome = service.install_from_source_catalog_with_outcome(
@@ -206,6 +211,7 @@ def enable_plugin(
     plugin_source_roots: Iterable[Path] = (),
     expected_identity: PluginLifecycleExpectedIdentity | None = None,
     storage_provider: PluginConfigurationProvider | None = None,
+    require_managed_skill: bool = False,
 ) -> PluginLifecycleChangeResult:
     require_plugin_command_allowed(
         PLUGIN_ENABLE_COMMAND,
@@ -220,6 +226,7 @@ def enable_plugin(
         target_state=PluginLifecycleState.ENABLED,
         plugin_source_roots=plugin_source_roots,
         expected_identity=expected_identity,
+        require_managed_skill=require_managed_skill,
         storage_provider=storage_provider,
     )
 
@@ -287,11 +294,12 @@ def _change_plugin_lifecycle_state(
     plugin_source_roots: Iterable[Path],
     expected_identity: PluginLifecycleExpectedIdentity | None,
     storage_provider: PluginConfigurationProvider | None,
+    require_managed_skill: bool = False,
 ) -> PluginLifecycleChangeResult:
     app_home = resolve_home(home)
     discovery = (
         discover_source_plugins(plugin_source_roots)
-        if expected_identity is not None
+        if expected_identity is not None or plugin_id.startswith("local.skills.")
         else SourcePluginDiscovery()
     )
     record = None
@@ -301,6 +309,7 @@ def _change_plugin_lifecycle_state(
             provider.session() as session,
         ):
             lifecycle = session.lifecycle
+            events = ManagedSkillEvents(session, app_home, discovery, plugin_id)
             before = None
 
             def validate_current():
@@ -312,10 +321,11 @@ def _change_plugin_lifecycle_state(
                     lifecycle_record=before,
                     expected_identity=expected_identity,
                 )
+                events.verify(required=require_managed_skill)
 
             service = PluginLifecycleService(
                 lifecycle=lifecycle,
-                events=session.events,
+                events=events,
                 transactions=ValidatedConfigurationTransactions(session, validate_current),
             )
             if target_state is None:
@@ -343,6 +353,7 @@ def _change_plugin_lifecycle_state(
         version=record.version,
         state=None if target_state is None else record.state.value,
         enabled=target_state is not None and record.state is PluginLifecycleState.ENABLED,
+        managed_skill_manifest_digest=events.digest,
         changed=target_state is None or (before is not None and before.state is not record.state),
     )
 
@@ -356,6 +367,7 @@ def activate_plugin(
     actor_id: str | None = None,
     expected_identity: PluginLifecycleExpectedIdentity | None = None,
     storage_provider: PluginRuntimeStorageProvider | None = None,
+    require_managed_skill: bool = False,
 ) -> PluginActivationCommandResult:
     require_plugin_command_allowed(
         PLUGIN_ACTIVATE_COMMAND,
@@ -378,6 +390,7 @@ def activate_plugin(
                 plugin_source_roots=plugin_source_roots,
                 actor_id=actor_id,
                 expected_identity=expected_identity,
+                require_managed_skill=require_managed_skill,
                 storage_provider=provider,
             )
     except (CoreStorageUnavailable, PluginConfigurationStorageError) as exc:

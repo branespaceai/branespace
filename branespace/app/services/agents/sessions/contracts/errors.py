@@ -74,6 +74,10 @@ class AgentSessionConflict(AgentSessionError):
     pass
 
 
+class AgentSessionSkillRejected(AgentSessionConflict):
+    """An explicit skill selection failed before the turn was recorded."""
+
+
 class AgentSessionBusy(AgentSessionConflict):
     pass
 

@@ -20,6 +20,7 @@ from branespace.data_layer.common.transactions.phase import (
     observed_preparation_cursor,
     read_observed_record,
 )
+from branespace.data_layer.common.transactions.query_parts.skill_events import runtime_event_guard
 from branespace.data_layer.mysql.database.connection import MySQLCleanupReceipt
 from branespace.data_layer.mysql.database.statements import (
     numbered_bindings as native_bindings,
@@ -361,7 +362,9 @@ def _read(
         "AND (event_type IN (SELECT value FROM JSON_TABLE(%(event_types)s, '$[*]' "
         "COLUMNS(value VARCHAR(512) PATH '$')) AS json_input_0) OR source IN "
         "(SELECT value FROM JSON_TABLE(%(sources)s, '$[*]' COLUMNS(value VARCHAR(512) "
-        "PATH '$')) AS json_input_1)) ORDER BY sequence LIMIT %(maximum)s"
+        "PATH '$')) AS json_input_1)) "
+        + (runtime_event_guard("mysql") if runtime_only else "")
+        + "ORDER BY sequence LIMIT %(maximum)s"
     )
     parameters = {
         "start_sequence": cursor.sequence,

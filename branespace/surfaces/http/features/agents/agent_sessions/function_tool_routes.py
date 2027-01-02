@@ -39,6 +39,7 @@ from .artifact_approval_schemas import (
     ComputerArtifactDecisionRequest,
     ComputerArtifactDecisionResponse,
 )
+from .contracts import AgentSessionEndpointSkillRejected
 from .function_tool_contracts import (
     AppHistoryReviewNeeded,
     FunctionToolWebEndpointConflict,
@@ -575,6 +576,8 @@ async def _call(operation, **inputs):
         raise_http_error(503, "workspace_review_storage_unavailable")
     except AppHistoryReviewNeeded:
         raise_http_error(409, "app_history_review_required")
+    except AgentSessionEndpointSkillRejected as exc:
+        raise_http_error(422, str(exc))
     except FunctionToolWebEndpointToolsChanged:
         raise_http_error(409, "profile_tools_changed")
     except FunctionToolWebEndpointConflict:

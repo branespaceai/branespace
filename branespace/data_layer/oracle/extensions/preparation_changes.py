@@ -20,6 +20,7 @@ from branespace.data_layer.common.transactions.phase import (
     observed_preparation_cursor,
     read_observed_record,
 )
+from branespace.data_layer.common.transactions.query_parts.skill_events import runtime_event_guard
 from branespace.data_layer.oracle.database.connection import OracleCleanupReceipt, open_connection
 from branespace.data_layer.oracle.database.statements import (
     numbered_bindings as native_bindings,
@@ -402,7 +403,8 @@ def _read(
         "AND (event_type IN (SELECT value FROM JSON_TABLE(:event_types, '$[*]' "
         "COLUMNS(value VARCHAR2(512 CHAR) PATH '$'))) OR source IN (SELECT value "
         "FROM JSON_TABLE(:sources, '$[*]' COLUMNS(value VARCHAR2(512 CHAR) PATH '$')))) "
-        "ORDER BY sequence FETCH FIRST :maximum ROWS ONLY"
+        + (runtime_event_guard("oracle") if runtime_only else "")
+        + "ORDER BY sequence FETCH FIRST :maximum ROWS ONLY"
     )
     parameters = {
         "start_sequence": cursor.sequence,

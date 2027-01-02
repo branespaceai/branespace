@@ -48,6 +48,13 @@ class SemanticScenario:
         return f"Reviewed the common semantic subject. {self.goal}."
 
 
+def generation_keys(request: dict[str, object]) -> set[str]:
+    """Keep the original fixture shape checks, excluding only the exact overflow guard."""
+    if request.get("truncate") is False and request.get("shift") is False:
+        return request.keys() - {"truncate", "shift"}
+    return set(request)
+
+
 def semantic_request_role(request: dict, model_id: str) -> str | None:
     """Recognize the two bounded native requests without retaining their inputs."""
 
@@ -59,9 +66,10 @@ def semantic_request_role(request: dict, model_id: str) -> str | None:
     ):
         return None
     keys = {"model", "prompt", "stream", "options"}
+    fields = generation_keys(request)
     options = request["options"]
     if (
-        set(request) == keys
+        fields == keys
         and set(options) == {"num_ctx", "num_predict"}
         and options["num_predict"] == 4096
         and type(options["num_ctx"]) is int
@@ -71,7 +79,7 @@ def semantic_request_role(request: dict, model_id: str) -> str | None:
     ):
         return "agent"
     if (
-        set(request) == keys | {"system"}
+        fields == keys | {"system"}
         and request["options"] == {"num_predict": 768}
         and "You are a memory retention extractor" in request["prompt"]
         and request["system"] == _RETENTION_SYSTEM

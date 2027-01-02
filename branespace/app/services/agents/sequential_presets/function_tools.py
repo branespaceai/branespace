@@ -555,6 +555,11 @@ class FunctionToolPresetService:
                 raise FunctionToolPresetUnavailable("function_tool_preset_runtime_changed")
         return runtime
 
+    def _require_history(self, storage):
+        return storage.history.require_current(
+            storage.admitted_history if self._history is None else self._history
+        )
+
     @contextmanager
     def _read(self):
         from branespace.app.services.governance.connections.lifecycle.storage import (
@@ -562,7 +567,7 @@ class FunctionToolPresetService:
         )
 
         with connection_read_session(self._storage, expected_history=self._history) as storage:
-            history = storage.history.require_current(self._history)
+            history = self._require_history(storage)
             yield storage
             storage.history.require_current(history)
 
@@ -572,7 +577,7 @@ class FunctionToolPresetService:
         try:
             with self._storage.session() as storage:
                 with storage.read_snapshot():
-                    history = storage.history.require_current(self._history)
+                    history = self._require_history(storage)
                 yield storage, history
                 completed = True
         except TransactionOutcomeUnknownError:

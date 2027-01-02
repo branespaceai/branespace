@@ -264,7 +264,9 @@ def inspect_agent_run_model_authority(
                 expected_revision=expected_preset_revision,
                 expected_digest=expected_compaction_scope_digest,
             )
-            records, review = _read_required_with_review(session.scoped_permissions, derived)
+            records, review = _read_required_with_review(
+                session.scoped_permissions, derived, authority_runtime._publication_metadata.history
+            )
     except AgentRunModelAuthorityError:
         raise
     except _AUTHORITY_UNAVAILABLE_ERRORS as exc:
@@ -368,8 +370,9 @@ def grant_agent_run_model_authority(
                 require_review=True,
             )
             grant_store = session.scoped_permissions
-            existing, review = _read_required_with_review(grant_store, derived)
-            if expected_review is not None and expected_review != review:
+            history = authority_runtime._publication_metadata.history
+            existing, before = _read_required_with_review(grant_store, derived, history)
+            if expected_review is not None and expected_review != before:
                 raise AgentRunModelAuthorityRejected("Reviewed model permissions changed.")
             if require_review_current is not None:
                 require_review_current(storage_session=session)
@@ -393,7 +396,13 @@ def grant_agent_run_model_authority(
                 ),
                 actor_id=actor_id,
             )
-            records, review = _read_required_with_review(grant_store, derived)
+            records, review = _read_required_with_review(grant_store, derived, history)
+            # A retained active row makes its own grant an eventless no-op.
+            # Roll back any partial renewal of the rest of the reviewed set.
+            if review != before and not _all_active(records):
+                raise AgentRunModelAuthorityRejected(
+                    "Revoke retained model permissions before granting the complete set."
+                )
             if require_review_current is not None:
                 require_review_current(storage_session=session)
     except TransactionOutcomeUnknownError as exc:
@@ -522,7 +531,8 @@ def revoke_agent_run_model_authority(
                     raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON)
                 target = derived.requirements[-1]
             grant_store = session.scoped_permissions
-            _read_required_from_store(grant_store, derived)
+            history = authority_runtime._publication_metadata.history
+            _read_required_from_store(grant_store, derived, history)
             result = ScopedPermissionGrantService(
                 grants=grant_store,
                 events=session.events,
@@ -536,7 +546,7 @@ def revoke_agent_run_model_authority(
                 authority_scope_digest=target.scope_digest,
                 actor_id=actor_id,
             )
-            records = _read_required_from_store(grant_store, derived)
+            records = _read_required_from_store(grant_store, derived, history)
     except TransactionOutcomeUnknownError as exc:
         raise AgentRunModelAuthorityOutcomeUnknown(AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON) from exc
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
@@ -572,7 +582,10 @@ def require_prepared_agent_run_conversation_history_authority_in_transaction(
     )
     derived = _derived_from_prepared(app_home=Path("."), prepared=current)
     try:
-        records = _read_required_from_store(grants, derived)
+        publication = runtime_snapshot._publication_metadata
+        if publication is None:
+            raise ScopedPermissionGrantReadError("Exact authority history is unavailable.")
+        records = _read_required_from_store(grants, derived, publication.history)
     except AgentRunModelAuthorityError:
         raise
     except (

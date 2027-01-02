@@ -20,6 +20,7 @@ from branespace.data_layer.common.transactions.phase import (
     observed_preparation_cursor,
     read_observed_record,
 )
+from branespace.data_layer.common.transactions.query_parts.skill_events import runtime_event_guard
 from branespace.data_layer.sqlserver.database.connection import SQLServerCleanupReceipt
 from branespace.data_layer.sqlserver.database.statements import (
     numbered_bindings as native_bindings,
@@ -377,7 +378,8 @@ def _read(
         "AND (event_type IN (SELECT value FROM (SELECT j.[value] AS value FROM "
         "OPENJSON(%(event_types)s) j) AS derived_0) OR source IN (SELECT value FROM "
         "(SELECT j.[value] AS value FROM OPENJSON(%(sources)s) j) AS derived_1)) "
-        "ORDER BY sequence OFFSET 0 ROWS FETCH NEXT %(maximum)s ROWS ONLY"
+        + (runtime_event_guard("sqlserver") if runtime_only else "")
+        + "ORDER BY sequence OFFSET 0 ROWS FETCH NEXT %(maximum)s ROWS ONLY"
     )
     parameters = {
         "start_sequence": cursor.sequence,

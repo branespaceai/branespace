@@ -52,6 +52,76 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
 
     expect_answer_snapshot = True
 
+    def test_profile_reads_and_next_turn_survive_live_managed_skill_changes(self):
+        from branespace.app.services.agents.sequential_presets.function_tool_choices import (
+            query_function_tool_composition_choices,
+        )
+        from branespace.app.services.extensions.management.lifecycle import (
+            disable_plugin,
+            enable_plugin,
+            uninstall_plugin,
+        )
+        from branespace.app.services.extensions.management.skills.commands import (
+            install_skill_package,
+        )
+        from branespace.app.services.extensions.management.skills.packages import new_skill_document
+
+        profile = self.f.roles.profile
+        selected = dict(
+            home=self.h.home,
+            storage_provider=sqlite_storage_provider(self.h.home),
+            command_origin="local.http",
+            actor_id=None,
+        )
+
+        def choices():
+            result = query_function_tool_composition_choices(
+                home=self.h.home,
+                roots=profile.source_roots,
+                mounted=profile.mounted_runtime,
+                execution_profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+                model_contract_id="model.infer.contextual_tools.v1",
+            )
+            return result.host_generation_id
+
+        generation = choices()
+        document = new_skill_document(
+            name="review", description="Review", instructions="Review text."
+        )
+        created = install_skill_package(
+            **selected, roots=profile.source_roots, files={"review/SKILL.md": document}
+        )
+        self.assertEqual(choices(), generation)
+        edited = install_skill_package(
+            **selected,
+            roots=profile.source_roots,
+            files={"review/SKILL.md": document.replace(b"text.", b"documents.")},
+            plugin_id=created["plugin_id"],
+            expected_manifest_digest=created["manifest_digest"],
+        )
+        self.assertNotEqual(
+            created["runtime_artifact_revision"], edited["runtime_artifact_revision"]
+        )
+        self.assertEqual(choices(), generation)
+        imported = install_skill_package(
+            **selected,
+            roots=profile.source_roots,
+            files={
+                "guide/SKILL.md": document.replace(b"review", b"guide"),
+                "guide/notes.md": b"Notes",
+            },
+        )
+        self.assertEqual(choices(), generation)
+        for change in (disable_plugin, enable_plugin, uninstall_plugin):
+            result = change(
+                **selected,
+                plugin_source_roots=(*profile.source_roots, self.h.home / "plugins"),
+                plugin_id=imported["plugin_id"],
+            )
+            self.assertEqual(result.managed_skill_manifest_digest, imported["manifest_digest"])
+            self.assertEqual(choices(), generation)
+        self.exercise_hosted_tool_worker(retire=False, remember_scope="request")
+
     def test_timer_send_preparation_uses_real_profile_and_catalog_http_routes(self):
         from types import SimpleNamespace
 

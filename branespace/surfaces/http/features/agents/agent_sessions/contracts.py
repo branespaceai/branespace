@@ -19,6 +19,11 @@ class AgentSessionEndpointRejected(AgentSessionEndpointError):
     pass
 
 
+class AgentSessionEndpointSkillRejected(AgentSessionEndpointRejected):
+    def __init__(self):
+        super().__init__("skill_reference_invalid")
+
+
 class AgentSessionEndpointNotFound(AgentSessionEndpointRejected):
     pass
 

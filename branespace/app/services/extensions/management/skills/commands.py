@@ -4,6 +4,7 @@ import json
 import os
 import threading
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,8 +15,16 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     install_plugin,
     require_plugin_command_allowed,
 )
+from branespace.app.services.extensions.management.lifecycle.dtos import (
+    PluginLifecycleExpectedIdentity,
+)
+from branespace.app.services.extensions.management.lifecycle.managed_skills import (
+    managed_skill_manifest,
+    matches_reviewed_release,
+)
 from branespace.app.services.extensions.management.skills.catalog import skill_source_roots
 from branespace.app.services.extensions.management.skills.packages import wrap_skill_files
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
@@ -45,14 +54,26 @@ def install_skill_package(
         source = directory / "plugin.json"
         if source.is_symlink() or directory.is_symlink():
             raise ValueError("Managed plugin path must not be a symbolic link.")
+        previous = None
+        prior = None
         if source.exists():
             previous = PluginManifest.from_mapping(json.loads(source.read_text(encoding="utf-8")))
             if (
-                previous.type != "skill"
-                or previous.entrypoints
+                previous.id != selected_id
+                or not managed_skill_manifest(previous)
                 or expected_manifest_digest != manifest_contract_digest(previous)
             ):
                 raise ValueError("The skill plugin changed; reload it before saving.")
+            # Reject an altered same-version source before replacing any files.
+            # The install writer rechecks this evidence under serialization.
+            with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+                facts = storage.lifecycle.current_activation_facts(plugin_ids=(selected_id,))
+            if facts:
+                (current,) = facts
+                path = resolve_home(home) / "plugins" / selected_id / "plugin.json"
+                if not matches_reviewed_release(current, previous, path):
+                    raise ValueError("The installed skill changed; reload it before saving.")
+                prior = current.lifecycle
             major, minor, patch = previous.version.split(".")
             manifest["version"] = f"{major}.{minor}.{int(patch) + 1}"
         elif plugin_id is not None or expected_manifest_digest is not None:
@@ -75,16 +96,35 @@ def install_skill_package(
         temporary.replace(source)
         arguments = {
             "storage_provider": storage_provider,
+            "require_managed_skill": True,
             "home": home,
             "plugin_id": selected_id,
             "plugin_source_roots": skill_source_roots(home, roots),
             "command_origin": command_origin,
             "actor_id": actor_id,
         }
-        install_plugin(**arguments)
-        enable_plugin(**arguments)
-        result = activate_plugin(**arguments)
-        if not result.activated:
+        # Each ordinary command independently checks the exact package and the
+        # lifecycle state committed by the preceding command.
+        identity = PluginLifecycleExpectedIdentity(
+            source_version=manifest["version"],
+            source_manifest_digest=manifest_contract_digest(PluginManifest.from_mapping(manifest)),
+            lifecycle_version=prior.version if prior else None,
+            lifecycle_state=prior.state.value if prior else None,
+        )
+        installed = install_plugin(
+            **arguments, previous_skill_manifest=previous, expected_identity=identity
+        )
+        identity = replace(
+            identity, lifecycle_version=installed.version, lifecycle_state=installed.state
+        )
+        enabled = enable_plugin(**arguments, expected_identity=identity)
+        result = activate_plugin(
+            **arguments, expected_identity=replace(identity, lifecycle_state=enabled.state)
+        )
+        if (
+            not result.activated
+            or result.managed_skill_manifest_digest != identity.source_manifest_digest
+        ):
             raise ValueError("The skill plugin was saved but activation failed; inspect Plugins.")
         return {
             "plugin_id": selected_id,

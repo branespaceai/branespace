@@ -85,7 +85,7 @@ class FunctionToolGrantRequirementResponse(BaseModel):
         "memory_embedding",
     ]
     grant: FunctionToolScopedGrantResponse
-    grant_status: Literal["missing", "active", "revoked"]
+    grant_status: Literal["missing", "active", "revoked", "historical"]
     grant_revision: int | None = Field(ge=1)
     tool_binding_id: OpaqueId | None
     destination: str = Field(min_length=1, max_length=4096)

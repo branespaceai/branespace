@@ -95,6 +95,7 @@ class PluginLifecycleChangeResult:
     state: str | None
     enabled: bool
     changed: bool
+    managed_skill_manifest_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,7 @@ class PluginActivationCommandResult:
     runtime_artifact_revision: str | None = None
     failure_code: str | None = None
     failure_detail: str | None = None
+    managed_skill_manifest_digest: str | None = None
 
 
 @dataclass(frozen=True)

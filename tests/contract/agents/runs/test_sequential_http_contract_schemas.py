@@ -326,6 +326,14 @@ class FunctionToolExecutionGrantSchemaTests(unittest.TestCase):
             **changes,
         }
 
+    def test_historical_tool_grant_requires_the_saved_revision(self):
+        validate = FunctionToolGrantRequirementResponse.model_validate
+        row = self._requirement(grant_status="historical", grant_revision=41)
+        self.assertEqual(validate(row).grant_revision, 41)
+        for revision in (None, 0, -1):
+            with self.subTest(revision=revision), self.assertRaises(ValidationError):
+                validate({**row, "grant_revision": revision})
+
     def test_execution_grants_reject_unapproved_authentication_egress_and_delegation(self):
         for change in (
             {"authentication_class": "oauth_bearer"},

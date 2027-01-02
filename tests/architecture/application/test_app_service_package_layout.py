@@ -700,6 +700,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "planner_facts.py",
                 "embedding_authority.py",
                 "embedding_plans.py",
+                "restored_embedding.py",
                 "authority_local_readiness.py",
                 "context.py",
                 "native_indexes.py",

@@ -114,6 +114,46 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         return response.json()["preset"]
 
+    def test_profile_reads_honor_the_history_passed_to_server_composition(self):
+        from dataclasses import replace
+        from uuid import uuid4
+
+        from branespace.app.server.features.agents.agent_runs.composition import (
+            compose_agent_run_metadata_endpoints,
+        )
+        from branespace.app.services.agents.sequential_presets.storage import (
+            SequentialProfileStorage,
+        )
+
+        created = self.create()
+        before = self.fixture.events()
+        provider = sqlite_storage_provider(self.fixture.home)
+        current = self.fixture.mounted.loading_result._publication_metadata.history
+        other = replace(current, anchor_id=str(uuid4()), anchor_digest="a" * 64)
+        for history, expected in ((current, 200), (other, 503)):
+            with self.subTest(expected=expected):
+                endpoints = compose_agent_run_metadata_endpoints(
+                    self.fixture.home,
+                    (self.fixture.root,),
+                    self.fixture.mounted,
+                    storage_provider=provider,
+                    expected_history=history,
+                    computer_process_gates=None,
+                    sequential_storage_context=SequentialProfileStorage(provider),
+                )
+                with (
+                    closing(endpoints["function_tool_preset_endpoint"]) as tools,
+                    closing(
+                        endpoints["sequential_agent_run_composition_preset_endpoint"]
+                    ) as legacy,
+                    TestClient(create_asgi_app(services=services(tools, legacy=legacy))) as client,
+                ):
+                    reply = client.get(f"{PATH}/{created['preset_id']}", headers=AUTHORIZATION)
+                    self.assertEqual(reply.status_code, expected)
+                    if expected == 200:
+                        self.assertEqual(reply.json(), created)
+        self.assertEqual(self.fixture.events(), before)
+
     def test_existing_agent_can_add_tools_in_place_and_share_the_agent_default(self):
         with closing(connect_database(database_path(self.fixture.home))) as connection:
             service = SequentialAgentRunCompositionPresetService(

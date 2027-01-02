@@ -33,6 +33,7 @@ from branespace.kernel.ports.tools.currentness import (
     FunctionToolCurrentnessFacts,
     FunctionToolGrantFacts,
 )
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 
 def require_model_release_facts(owner, facts, evidence, source_binding_digests):
@@ -171,6 +172,7 @@ def require_grant_facts(facts, caller, capability, risk, schema_id, digest, payl
             record.authority_scope_digest,
         )
         != (caller, capability, risk, schema_id, digest)
+        or effective_scoped_grant(facts.history, record, matches[0].event_revision) is None
     ):
         raise FunctionToolAdmissionError("tool_scoped_grant_required")
     if canonical_json_bytes(record.authority_scope) != payload_bytes:

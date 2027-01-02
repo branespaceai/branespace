@@ -36,7 +36,9 @@ def explicit_skill_references(text: str) -> tuple[str, ...]:
         for match in re.finditer(r"(?<![\w\\$/])\$(" + _TOKEN + r")(?![\w:/-])", text)
     ]
     slash = re.match(r"^\s*/(" + _TOKEN + r")(?=\s|$)", text)
-    result = [item for item in result if not item.isdecimal()]
+    # Reserve compact dollar amounts for prose. Qualified and slash references
+    # still select skills whose names look like an amount.
+    result = [item for item in result if not re.fullmatch(r"[0-9]+(?:[kmbt]|[mbt]n)?", item)]
     if slash:
         result.insert(0, slash.group(1))
     return tuple(dict.fromkeys(result))

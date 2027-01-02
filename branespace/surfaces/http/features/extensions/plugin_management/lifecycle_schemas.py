@@ -65,6 +65,7 @@ class PluginLifecycleChangeResponse(BaseModel):
     enabled: bool
     changed: bool
     runtime_reconciliation: RuntimeReconciliation
+    managed_skill_manifest_digest: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
     def from_projection(
@@ -80,6 +81,7 @@ class PluginLifecycleChangeResponse(BaseModel):
             state=projection.state,
             enabled=projection.enabled,
             changed=projection.changed,
+            managed_skill_manifest_digest=projection.managed_skill_manifest_digest,
             runtime_reconciliation=runtime_reconciliation,
         )
 
@@ -97,6 +99,7 @@ class PluginActivationCommandResponse(BaseModel):
     failure_code: str | None
     failure_detail: str | None
     runtime_reconciliation: RuntimeReconciliation
+    managed_skill_manifest_digest: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
     def from_projection(
@@ -117,6 +120,7 @@ class PluginActivationCommandResponse(BaseModel):
             runtime_artifact_revision=projection.runtime_artifact_revision,
             failure_code=projection.failure_code,
             failure_detail=projection.failure_detail,
+            managed_skill_manifest_digest=projection.managed_skill_manifest_digest,
             runtime_reconciliation=runtime_reconciliation,
         )
 

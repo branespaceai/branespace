@@ -49,6 +49,54 @@ class FunctionToolCliPresetTests(unittest.TestCase):
             ["agent-runs", "function-tool-presets", *arguments, "--home", str(self.home)]
         )
 
+    def test_enrolled_profile_requires_admission_for_read_and_exact_delete(self):
+        from contextlib import closing
+
+        from branespace.app.runtime.storage.selection import select_core_storage
+        from branespace.app.services.agents.sequential_presets.function_tools import (
+            FunctionToolPresetService,
+            FunctionToolPresetUnavailable,
+        )
+        from branespace.app.services.backups.personal import create_personal_backup
+        from tests.support.substrate.home import sqlite_storage_provider
+
+        created = self.create()
+        bare = sqlite_storage_provider(self.home)
+        with bare.session(readonly=True) as storage, storage.read_snapshot():
+            initial = storage.history.require_current(None)
+        root = Path(self.temp.name)
+        create_personal_backup(
+            home=self.home, directory=root / "backup", admission_directory=root / "anchor"
+        )
+        before = self.events.list_events()
+        with select_core_storage(self.home) as selected:
+            for provider, pin in ((bare, None), (selected.conversation_storage(), initial)):
+                with (
+                    self.subTest(stale=pin is not None),
+                    closing(
+                        FunctionToolPresetService(
+                            home=self.home, storage_provider=provider, expected_history=pin
+                        )
+                    ) as service,
+                ):
+                    with self.assertRaises(FunctionToolPresetUnavailable):
+                        service.get(fixture.PRESET)
+                    with self.assertRaises(FunctionToolPresetUnavailable):
+                        service.delete(
+                            preset_id=fixture.PRESET,
+                            expected_revision=created.revision,
+                            **fixture.ORIGIN,
+                        )
+
+        code, output, error = self.cli("show", fixture.PRESET)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(json.loads(output)["revision"], created.revision)
+        self.assertEqual(self.events.list_events(), before)
+        code, _, error = self.cli("delete", fixture.PRESET, "--expected-revision", created.revision)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(self.store.get(fixture.PRESET).status.value, "deleted")
+        self.assertEqual(len(self.events.list_events()), len(before) + 1)
+
     def test_stale_revision_and_nonterminal_use_reject_without_mutation(self):
         created = self.create()
         code, output, error = self.cli(

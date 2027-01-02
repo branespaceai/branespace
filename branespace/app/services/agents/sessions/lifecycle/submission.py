@@ -22,6 +22,7 @@ from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionError,
     AgentSessionOutcomeUnknown,
+    AgentSessionSkillRejected,
     AgentSessionUnavailable,
 )
 from branespace.app.services.agents.sessions.lifecycle import commands
@@ -252,7 +253,6 @@ def _submit_function_tool_turn(
                     )
                 )
                 and all(type(block) is str for block in text_blocks)
-                and not explicit_skill_references("\n".join(text_blocks))
             ):
                 from branespace.app.services.agents.sessions.personal.function_tools import (
                     submit_turn as selected_submit,
@@ -305,6 +305,14 @@ def _submit_function_tool_turn(
         raise AgentSessionConflict(
             "function-tool run profile changed before turn acceptance."
         ) from None
+
+
+def require_explicit_skills(skill_text, *, home, roots, storage):
+    skills = installed_skills_in_session(home, roots, storage=storage)
+    try:
+        resolve_explicit_skills(skill_text, skills)
+    except ValueError as exc:
+        raise AgentSessionSkillRejected(str(exc)) from None
 
 
 def _submit_turn(
@@ -649,17 +657,12 @@ def _submit_turn(
                         raise AgentSessionConflict(
                             "Skills require an Agent Profile; the legacy single-move Profile cannot load them."
                         )
-                    try:
-                        resolve_explicit_skills(
-                            skill_text,
-                            installed_skills_in_session(
-                                service._app_home,
-                                service._plugin_source_roots,
-                                storage=storage,
-                            ),
-                        )
-                    except ValueError as exc:
-                        raise AgentSessionConflict(str(exc)) from None
+                    require_explicit_skills(
+                        skill_text,
+                        home=service.app_home,
+                        roots=service._plugin_source_roots,
+                        storage=storage,
+                    )
                 if presenter_binding_allowed and not function_tools:
                     if web_presenter_preacceptance is None:
                         raise AgentSessionUnavailable(

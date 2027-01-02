@@ -450,6 +450,7 @@ class PluginLifecycleChangeProjection:
     state: str | None
     enabled: bool
     changed: bool
+    managed_skill_manifest_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -466,6 +467,7 @@ class PluginActivationCommandProjection:
     failure_code: str | None
     failure_detail: str | None
     runtime_reconciliation_required: bool = False
+    managed_skill_manifest_digest: str | None = None
 
 
 @dataclass(frozen=True)

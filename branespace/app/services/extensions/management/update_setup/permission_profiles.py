@@ -120,10 +120,14 @@ class ProfilePermissions:
             tuple(rows),
         )
         states = read_states(self.inspection.storage_provider, grants)
-        for row, grant in zip(result.review.required_grants, grants, strict=True):
+        # A retained pre-restore occurrence is still reviewable but cannot authorize use.
+        for row, effective, grant in zip(
+            result.review.required_grants, result.required_grants, grants, strict=True
+        ):
             record_state, revision = states[grant]
             if (
-                revision != row.grant_revision
+                effective.state != row.state
+                or revision != row.grant_revision
                 or ("missing" if record_state is None else record_state.status.value) != row.state
             ):
                 raise ValueError("profile_grants_changed")

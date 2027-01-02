@@ -22,6 +22,7 @@ from branespace.data_layer.common.transactions.phase import (
     observed_preparation_cursor,
     read_observed_record,
 )
+from branespace.data_layer.common.transactions.query_parts.skill_events import runtime_event_guard
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.runtime.history import read_current_admission
 from branespace.data_layer.sqlite.serialization.json_codec import decode_json
@@ -495,7 +496,8 @@ def _read(
     suffix = (
         "FROM events WHERE sequence > ? AND sequence <= ? "
         f"AND (event_type IN ({types_sql}) OR source IN ({sources_sql})) "
-        "ORDER BY sequence LIMIT ?"
+        + (runtime_event_guard("sqlite") if runtime_only else "")
+        + "ORDER BY sequence LIMIT ?"
     )
     parameters = (cursor.sequence, head[0], *event_types, *sources, max_events + 1)
     rows = connection.execute(

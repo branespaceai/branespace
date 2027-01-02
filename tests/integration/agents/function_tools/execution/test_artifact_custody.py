@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import os
 import tempfile
 import unittest
 from contextlib import ExitStack, contextmanager
@@ -34,6 +35,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.support.plugins.lifecycle import initialized_home
@@ -153,6 +155,177 @@ class RunArtifactCustodyTests(unittest.TestCase):
     def materialize(self, custody):
         with self.run_storage.write("test_materialize") as phase:
             return custody.materialize_for_model(phase=phase, scope=phase.scope)
+
+    def backup_custody(self):
+        from branespace.app.services.agents.conversations.messages.storage import (
+            create_owned_conversation,
+        )
+        from branespace.kernel.domain.substrate.branes import (
+            RelationParticipant,
+            RelationTargetType,
+        )
+
+        with self.transactions.transaction() as scope:
+            conversation = create_owned_conversation(
+                self.storage, scope, actor_id=self.identity.actor_id
+            )
+            self.registry.create_relation_in_current_transaction(
+                scope=scope,
+                relation_type="core.conversation.has_turn",
+                participants=(
+                    RelationParticipant(
+                        "conversation", RelationTargetType.BRANE, conversation.id, 1
+                    ),
+                    RelationParticipant("turn", RelationTargetType.BRANE, self.identity.turn_id, 2),
+                ),
+                actor_id=self.identity.actor_id,
+            )
+        return self.custody()
+
+    @unittest.skipUnless(os.name == "posix", "personal archive custody currently requires POSIX")
+    def test_backup_cannot_admit_an_acquisition_without_its_origin_conversation(self):
+        self.acquire(self.custody())
+        with self.assertRaisesRegex(CoreStorageUnavailable, "object link provenance"):
+            self.create_backup()
+
+    def create_backup(self, directory="archive"):
+        from branespace.app.services.backups.personal import create_personal_backup
+
+        return create_personal_backup(
+            home=self.home,
+            directory=self.home.parent / directory,
+            admission_directory=self.home.parent / "admission",
+        )
+
+    @unittest.skipUnless(os.name == "posix", "personal archive custody currently requires POSIX")
+    def test_backup_copies_undisclosed_acquisition_once_under_its_artifact_owner(self):
+        from branespace.app.runtime.storage.backup_objects import (
+            inspect_object_roster,
+            restore_objects,
+        )
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+        from branespace.bootstrap.home.paths import ensure_home
+
+        content = b"acquired but not shared"
+        artifact = self.acquire(self.backup_custody(), content=content)
+        objects = self.create_backup().objects
+        self.assertEqual((objects.object_count, objects.reference_count), (1, 1))
+        directory = self.home.parent / "archive"
+        self.assertEqual(
+            list(inspect_object_roster(directory, objects)),
+            [(artifact.artifact_id, artifact.content_object_id)],
+        )
+        restored = self.home.parent / "restored"
+        ensure_home(restored)
+        restore_objects(restored, directory, objects, excluded_resources=())
+        self.assertEqual(
+            LocalObjectStore(root=restored / "objects").get(ObjectId(artifact.content_object_id)),
+            content,
+        )
+
+    @unittest.skipUnless(os.name == "posix", "personal archive custody currently requires POSIX")
+    def test_backup_cannot_substitute_another_verified_file_for_the_acquired_version(self):
+        custody = self.backup_custody()
+        first = self.acquire(custody, content=b"one")
+        other = self.acquire(custody, content=b"two")
+        original = SQLiteRelationStore(self.connection).get_relation(first.relation_id)
+        event = self.events.get_event(first.acquisition_event_id)
+        # Both new events agree on the wrong digest. Only checking the canonical
+        # version graph distinguishes this from another valid acquisition.
+        wrong = replace(original.participants[-1], target_id=other.content_object_id)
+        link = self.registry.create_relation(
+            relation_type=ACQUIRED_ARTIFACT_RELATION,
+            participants=(*original.participants[:-1], wrong),
+            actor_id=event.actor_id,
+        )
+        metadata = dict(
+            event.payload["artifact"],
+            relation_id=link.id,
+            content_object_id=other.content_object_id,
+        )
+        self.events.append(
+            event_type=event.event_type,
+            actor_id=event.actor_id,
+            source=event.source,
+            payload=dict(event.payload, artifact=metadata),
+        )
+        with self.assertRaisesRegex(CoreStorageUnavailable, "object link provenance"):
+            self.create_backup()
+
+    @unittest.skipUnless(os.name == "posix", "personal archive custody currently requires POSIX")
+    def test_backup_requires_both_artifact_links_before_acquisition(self):
+        artifact = self.acquire(self.backup_custody())
+        acquired = self.events.get_event(artifact.acquisition_event_id)
+        get_event = SQLiteEventStore.get_event
+        for kind in ("core.artifact.has_version", "core.artifact.has_content_object"):
+            (link,) = SQLiteRelationStore(self.connection).list_relations_for_target_by_types(
+                target_type="brane",
+                target_id=artifact.artifact_version_id,
+                relation_types=(kind,),
+                limit=2,
+            )
+
+            def later(store, event_id, delayed=link.source_event_id):
+                event = get_event(store, event_id)
+                if event_id == delayed:
+                    return replace(event, sequence=acquired.sequence + 1)
+                return event
+
+            with (
+                self.subTest(kind=kind),
+                patch.object(SQLiteEventStore, "get_event", later),
+                self.assertRaisesRegex(CoreStorageUnavailable, "object link provenance"),
+            ):
+                self.create_backup(directory=kind)
+
+    @unittest.skipUnless(os.name == "posix", "personal archive custody currently requires POSIX")
+    def test_backup_rejects_malformed_acquisition_source_identity(self):
+        artifact = self.acquire(self.backup_custody())
+        link = SQLiteRelationStore(self.connection).get_relation(artifact.relation_id)
+        created = self.events.get_event(link.source_event_id)
+        (row,) = self.events.read_results_after(after_sequence=created.sequence, limit=1)
+        self.assertEqual(row.event.id, artifact.acquisition_event_id)
+        for field, invalid in (
+            ("acquisition_operation_id", "not-a-uuid"),
+            ("source_binding_digest", "sha256:" + "x" * 64),
+        ):
+            metadata = dict(row.event.payload["artifact"])
+            metadata[field] = invalid
+            altered = replace(row.event, payload=dict(row.event.payload, artifact=metadata))
+            with (
+                self.subTest(field=field),
+                patch.object(
+                    SQLiteEventStore,
+                    "read_results_after",
+                    return_value=(replace(row, event=altered),),
+                ),
+                self.assertRaisesRegex(CoreStorageUnavailable, "object link provenance"),
+            ):
+                self.create_backup(directory=field)
+
+    @unittest.skipUnless(os.name == "posix", "personal archive custody currently requires POSIX")
+    def test_backup_refuses_acquisition_link_without_its_acquisition_event(self):
+        artifact = self.acquire(self.backup_custody())
+        original = SQLiteRelationStore(self.connection).get_relation(artifact.relation_id)
+        self.registry.create_relation(
+            relation_type=ACQUIRED_ARTIFACT_RELATION,
+            participants=original.participants,
+            actor_id=self.identity.actor_id,
+        )
+        with self.assertRaisesRegex(CoreStorageUnavailable, "object link provenance"):
+            self.create_backup()
+
+    @unittest.skipUnless(os.name == "posix", "personal archive custody currently requires POSIX")
+    def test_acquisition_link_does_not_excuse_missing_file(self):
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+        from branespace.kernel.domain.substrate.objects import ObjectNotFoundError
+
+        artifact = self.acquire(self.backup_custody())
+        LocalObjectStore(root=self.home / "objects").delete(ObjectId(artifact.content_object_id))
+        with self.assertRaises(CoreStorageUnavailable) as failure:
+            self.create_backup()
+        self.assertIsInstance(failure.exception.__context__, ObjectNotFoundError)
+        self.assertFalse((self.home.parent / "archive" / "manifest.json").exists())
 
     def test_acquisition_records_private_ownership_with_its_canonical_graph(self):
         custody = self.custody()

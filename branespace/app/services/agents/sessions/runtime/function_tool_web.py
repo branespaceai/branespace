@@ -59,8 +59,6 @@ from branespace.app.services.agents.sessions.runtime.function_tool_execution imp
     initial_consumption_failure,
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
-    FunctionToolRunRolesStorageBusy,
-    FunctionToolRunRolesToolsChanged,
     prepare_function_tool_web_roles,
 )
 from branespace.app.services.agents.tools.preparation.storage import (
@@ -116,13 +114,17 @@ from .function_tool_review import (
     FunctionToolWebInitialSnapshot,
     FunctionToolWebTurnDecisionConflict,
     FunctionToolWebTurnOutcomeUnknown,
-    FunctionToolWebTurnStorageBusy,
+    FunctionToolWebTurnSkillRejected,
     FunctionToolWebTurnToolsChanged,
     FunctionToolWebTurnUnavailable,
     _FunctionToolInitialApprovalExpired,
     _InitialDecision,
+    submission_refusal,
 )
 from .function_tool_review import FunctionToolWebApprovalClosure as FunctionToolWebApprovalClosure
+from .function_tool_review import (
+    FunctionToolWebTurnStorageBusy as FunctionToolWebTurnStorageBusy,
+)
 from .function_tool_wait import submission_receipt
 
 _MAX_WAIT_MS = 30_000
@@ -435,7 +437,6 @@ class FunctionToolWebTurn:
         from .function_tool_preparation import preparation_input_cancellation
 
         parent_key, self._routing_parent_key = self._routing_parent_key, None
-        acceptance_started = False
         started_execution = False
         stage = "initialization"
         try:
@@ -472,7 +473,6 @@ class FunctionToolWebTurn:
             ) as roles:
                 if self._stop.is_set():
                     raise FunctionToolWebTurnUnavailable()
-                acceptance_started = True
                 stage = "submission"
                 pending_request = None
                 if self._idempotency_key.startswith("pending-input-"):
@@ -654,13 +654,10 @@ class FunctionToolWebTurn:
             )
             refusal = None
             if not self._submitted.done():
-                # This owner's preparation precedes submission. Check prior owners
-                # of the same logical key before publishing a definite refusal.
-                if not acceptance_started and not unknown:
-                    if isinstance(error, FunctionToolRunRolesToolsChanged):
-                        refusal = FunctionToolWebTurnToolsChanged()
-                    elif isinstance(error, FunctionToolRunRolesStorageBusy):
-                        refusal = FunctionToolWebTurnStorageBusy()
+                # After preparation failure or validation rollback, check prior
+                # owners of the same key before publishing a definite refusal.
+                if not unknown:
+                    refusal = submission_refusal(stage, error)
                 if refusal is not None and not self._submission_key_is_unreserved():
                     refusal = None
                     unknown = True
@@ -669,7 +666,9 @@ class FunctionToolWebTurn:
                     if unknown
                     else refusal or FunctionToolWebTurnUnavailable()
                 )
-            if not isinstance(refusal, FunctionToolWebTurnToolsChanged):
+            if not isinstance(
+                refusal, (FunctionToolWebTurnToolsChanged, FunctionToolWebTurnSkillRejected)
+            ):
                 report_run_failure(
                     turn_id=None if self._turn is None else self._turn.turn_id,
                     stage=stage,
@@ -735,7 +734,7 @@ class FunctionToolWebTurn:
             self._wake.close()
 
     def _submission_key_is_unreserved(self):
-        """Inspect the existing submission scope only on a known preparation failure."""
+        """Inspect the existing submission scope after a known pre-acceptance failure."""
         try:
             with profile_read_session(self._home, self._mounted.loading_result) as storage:
                 record = storage.agent_profile_presets.get(self._selectors["preset_id"])

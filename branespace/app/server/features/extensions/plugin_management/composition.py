@@ -48,6 +48,9 @@ from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmissionUnavailable,
     PluginLifecycleAgentActivity,
 )
+from branespace.app.services.extensions.management.lifecycle.managed_skills import (
+    managed_skill_source,
+)
 from branespace.app.services.extensions.management.lifecycle.preview import read_plugin_preview
 from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_home,
@@ -371,11 +374,12 @@ class AppPluginListReader:
         (records, lifecycle_error), (activations, activation_error) = configuration_facts_for_home(
             self._app_home, storage_provider=self._storage_provider
         )
+        discovery = discover_source_plugins(self._plugin_source_roots)
         projection = plugin_list_projection_from_result(
             project_plugin_list(
                 app_home=resolve_home(self._app_home),
                 source_roots=self._plugin_source_roots,
-                discovery=discover_source_plugins(self._plugin_source_roots),
+                discovery=discovery,
                 lifecycle_records=records,
                 lifecycle_error=lifecycle_error,
                 activation_statuses=activations,
@@ -386,10 +390,11 @@ class AppPluginListReader:
         )
         if self._mounted_runtime is None or activation_error or lifecycle_error:
             return projection
-        return self._with_runtime_reconciliation(projection, activations)
+        return self._with_runtime_reconciliation(projection, activations, discovery)
 
-    def _with_runtime_reconciliation(self, projection, activations):
+    def _with_runtime_reconciliation(self, projection, activations, discovery):
         entries = []
+        home = resolve_home(self._app_home)
         for entry in projection.entries:
             activation = activations.get(entry.plugin_id)
             if (
@@ -403,7 +408,10 @@ class AppPluginListReader:
                 entry = replace(
                     entry,
                     runtime_reconciliation_required=(
-                        _activated_release_is_unmounted(activation, self._mounted_runtime)
+                        False
+                        if not entry.runtime_loaded
+                        and managed_skill_source(home, discovery, entry.plugin_id) is not None
+                        else _activated_release_is_unmounted(activation, self._mounted_runtime)
                     ),
                 )
             entries.append(entry)
@@ -594,7 +602,9 @@ class AppPluginLifecycleCommand:
                         lifecycle_state=expected_lifecycle_state,
                     ),
                 )
-                reconcile = _activated_release_is_unmounted(result, self._mounted_runtime)
+                reconcile = result.managed_skill_manifest_digest is None and (
+                    _activated_release_is_unmounted(result, self._mounted_runtime)
+                )
             # Release the process-local change lock before idle reservation waits
             # on the same admission owner. New work racing here causes refusal.
             if (
@@ -721,6 +731,9 @@ def plugin_lifecycle_change_projection(
         state=result.state,
         enabled=result.enabled,
         changed=result.changed,
+        managed_skill_manifest_digest=result.managed_skill_manifest_digest
+        if result.changed
+        else None,
     )
 
 
@@ -731,6 +744,9 @@ def plugin_activation_command_projection(
         plugin_id=result.plugin_id,
         name=result.name,
         version=result.version,
+        managed_skill_manifest_digest=(
+            result.managed_skill_manifest_digest if result.event_appended else None
+        ),
         activated=result.activated,
         already_activated=result.already_activated,
         event_appended=result.event_appended,

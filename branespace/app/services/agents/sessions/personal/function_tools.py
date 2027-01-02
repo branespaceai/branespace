@@ -65,6 +65,9 @@ from branespace.app.services.agents.sessions.personal.submission_owner import (
     prepare_submission_owner,
 )
 from branespace.app.services.agents.tools.preparation.storage import profile_read_session
+from branespace.app.services.extensions.management.skills.invocation import (
+    explicit_skill_references,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnState,
     AgentSessionTurnValidationError,
@@ -104,6 +107,7 @@ def submit_turn(
 ):
     from branespace.app.services.agents.sessions.lifecycle.submission import (
         claim_turn_in_current_transaction,
+        require_explicit_skills,
     )
 
     execution_profile = profile.record.document.execution_profile
@@ -203,8 +207,11 @@ def submit_turn(
     now = service._clock()
     timestamp = _timestamp_milliseconds(now)
     receipt_now, expires = _idempotency_timestamps(now)
+    skill_text = "\n".join(text_blocks)
+    check_skills = not remote and bool(explicit_skill_references(skill_text))
     with personal_operation("function-tool turn could not be accepted."):
-        if _submission_command.eligible(
+        # The fixed CLI command does not read the skill catalog.
+        if not check_skills and _submission_command.eligible(
             owner,
             profile,
             caller=globals(),
@@ -453,6 +460,12 @@ def submit_turn(
                 )
             if session.turns.active_for_conversation(session_id) is not None:
                 raise AgentSessionBusy("this session already has a queued or running turn.")
+            # Replays keep their accepted selection. Check new requests only,
+            # under the same writer as the receipt, turn and any queue claim.
+            if check_skills:
+                require_explicit_skills(
+                    skill_text, home=profile.home, roots=profile.source_roots, storage=session
+                )
             require_attachments(service, context, attachments)
             stored = PreparedMessageContent(raw_input)
             claim = (queue_store, queue_record) if queue_store is not None and not remote else None

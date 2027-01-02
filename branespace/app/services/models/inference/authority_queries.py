@@ -10,6 +10,7 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
 )
 from branespace.app.services.governance.permissions.storage import (
+    effective_runtime_grants,
     permission_read_session,
     read_published_scoped_admission,
     runtime_authority_snapshot,
@@ -36,6 +37,7 @@ from branespace.kernel.ports.governance.permissions import (
     PermissionGrantReadError,
     ScopedPermissionGrantReadError,
 )
+from branespace.kernel.services.permissions.scoped_grants import effective_scoped_grant
 
 SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
 MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
@@ -178,7 +180,7 @@ class ModelAdmissionRead:
             )
             return NotImplemented
         self._child = ((home, provider, runtime, publication, caller), facts)
-        return tuple(fact.record for fact in facts.scoped_grants)
+        return effective_runtime_grants(facts)
 
     @property
     def child_session(self):
@@ -278,7 +280,7 @@ class ModelAdmissionRead:
                 and runtime._publication_metadata is publication
                 and selector == fact.selector
             ):
-                return fact.record
+                return effective_scoped_grant(publication.history, fact.record, fact.event_revision)
         return NotImplemented
 
 
@@ -362,16 +364,17 @@ def decide_model_inference_authority(
                     session.require_coherent_read()
                 else:
                     session.require_participants(transaction_scope)
-                session.require_observed_history(
+                history = session.require_observed_history(
                     runtime_loading_result._publication_metadata.history
                 )
-                record, _ = session.scoped_permissions.get_current_with_event_revision(
+                state = session.scoped_permissions.get_current_with_event_revision(
                     caller_plugin_id=caller_plugin_id,
                     capability_name=MODEL_INFER_CAPABILITY_NAME,
                     risk_class=risk_class,
                     authority_scope_schema_id=scope.schema_id,
                     authority_scope_digest=scope.digest,
                 )
+                record = effective_scoped_grant(history, *state)
         if record is not None and record.authority_scope != scope.payload:
             raise ScopedPermissionGrantReadError(MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON)
     except PermissionGrantReadError, ScopedPermissionGrantReadError:
@@ -414,11 +417,11 @@ def read_exact_model_inference_grant(
         storage_session=storage_session,
         transaction_scope=transaction_scope,
     ) as session:
-        record, _revision = session.scoped_permissions.get_current_with_event_revision(
+        state = session.scoped_permissions.get_current_with_event_revision(
             caller_plugin_id=expected.caller_plugin_id,
             capability_name=expected.capability_name,
             risk_class=expected.risk_class,
             authority_scope_schema_id=expected.authority_scope_schema_id,
             authority_scope_digest=expected.authority_scope_digest,
         )
-    return (record,)
+    return (effective_scoped_grant(runtime_loading_result._publication_metadata.history, *state),)

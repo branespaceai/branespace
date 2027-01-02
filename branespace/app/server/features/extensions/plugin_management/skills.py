@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import json
 from pathlib import Path, PurePosixPath
 
 from branespace.app.services.extensions.management.skills.catalog import (
@@ -10,8 +9,6 @@ from branespace.app.services.extensions.management.skills.catalog import (
     skill_snapshot,
 )
 from branespace.app.services.extensions.management.skills.commands import install_skill_package
-from branespace.kernel.domain.extensions._plugin_manifest_shape import is_skill_only_manifest
-from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.extensions.plugin_management.skills_contracts import (
     SkillManagementRejected,
@@ -24,16 +21,6 @@ class AppSkillManagementEndpoint:
             raise TypeError("Skill management requires selected storage.")
         self.home, self.roots = home, tuple(Path(root) for root in roots)
         self._provider = storage_provider
-
-    def requires_runtime_reconciliation(self, plugin_id):
-        if not plugin_id.startswith("local.skills.") or "/" in plugin_id or "\\" in plugin_id:
-            return True
-        try:
-            value = json.loads((self.home / "plugins" / plugin_id / "plugin.json").read_text())
-            manifest = PluginManifest.from_mapping(value)
-            return manifest.id != plugin_id or not is_skill_only_manifest(value)
-        except OSError, ValueError:
-            return True
 
     def list_skills(self):
         try:

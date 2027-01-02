@@ -21,6 +21,7 @@ from tools.web_shell.acceptance.semantic_ollama import (
     CURRENT_GOAL_MARKER,
     SEMANTIC_CONTEXT_LENGTH,
     SemanticScenario,
+    generation_keys,
     semantic_model_response,
     semantic_request_role,
 )
@@ -651,7 +652,7 @@ def _valid_generate_request(value: dict[str, object], *, model_id: str) -> bool:
         and 0 < len(prompt.encode("utf-8")) <= 512 * 1024
         and value.get("stream") is True
         and value.get("think", False) is False
-        and set(value) <= {"model", "prompt", "stream", "think", "options"}
+        and generation_keys(value) <= {"model", "prompt", "stream", "think", "options"}
         and (
             options is None
             or (
