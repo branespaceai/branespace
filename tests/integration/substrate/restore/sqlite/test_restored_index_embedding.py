@@ -4,6 +4,7 @@ import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from itertools import product
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -75,12 +76,15 @@ class RestoredIndexEmbeddingTests(unittest.TestCase):
             )
 
     def test_digest_cannot_select_an_action(self):
-        for action in ("revoke", "grant"):
-            with self.subTest(action=action), redirect_stderr(StringIO()) as errors:
+        for command, action in product(("model-embedding", "model-inference"), ("revoke", "grant")):
+            with (
+                self.subTest(command=command, action=action),
+                redirect_stderr(StringIO()) as errors,
+            ):
                 with self.assertRaises(SystemExit) as failure:
                     main(
                         [
-                            "model-embedding",
+                            command,
                             "authority",
                             action,
                             "--caller-plugin-id",

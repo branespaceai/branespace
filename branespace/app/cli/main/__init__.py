@@ -19,6 +19,7 @@ from branespace.app.cli.commands.agentic import (
     conversation_parsers,
     conversations,
     memory,
+    model_embedding_inspection,
 )
 from branespace.app.cli.commands.agentic.computer_executions import (
     has_malformed_computer_execution_leaf,
@@ -695,7 +696,7 @@ def _dispatch(args: argparse.Namespace, *, selected_storage: SelectedCoreStorage
     authority_commands = {
         agents.run_agent_runs_authority_grant: grant_agent_run_authority,
         agents.run_agent_runs_authority_revoke: revoke_agent_run_authority,
-        agents.run_model_embedding_authority_inspect: inspect_model_embedding_authority,
+        model_embedding_inspection.run_inspection: inspect_model_embedding_authority,
         agents.run_model_embedding_authority_grant: grant_model_embedding_authority,
         agents.run_model_embedding_authority_revoke: revoke_model_embedding_authority,
         agents.run_model_inference_authority_grant: grant_model_inference_authority,

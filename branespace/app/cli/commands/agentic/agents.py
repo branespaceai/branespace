@@ -8,6 +8,7 @@ from typing import Any
 
 import branespace.app.services.agents.runs.memory_aware as memory_agent_runs
 from branespace.app.cli.commands.agentic import (
+    model_embedding_inspection,
     model_embedding_presets,
     model_provider_catalog,
 )
@@ -27,7 +28,6 @@ from branespace.app.cli.presenters.rendering_agents import (
     print_model_embedding_authority_command_result,
     print_model_inference_authority_command_result,
 )
-from branespace.app.cli.presenters.rendering_values import print_sanitized_fields
 from branespace.app.cli.sequential import (
     sequential_agent_run_presets,
     sequential_agent_runs,
@@ -491,14 +491,9 @@ def register_model_parsers(
         dest="model_embedding_authority_command",
         required=True,
     )
-    inspect_parser = model_embedding_authority_subcommands.add_parser(
-        "inspect",
-        help="Read one recorded text permission without contacting the model provider.",
+    model_embedding_inspection.register_inspection(
+        model_embedding_authority_subcommands, add_home_argument=add_home_argument
     )
-    add_home_argument(inspect_parser)
-    inspect_parser.add_argument("--caller-plugin-id", required=True)
-    inspect_parser.add_argument("--authority-scope-digest", required=True)
-    inspect_parser.set_defaults(func=run_model_embedding_authority_inspect)
     model_embedding_authority_grant_parser = model_embedding_authority_subcommands.add_parser(
         "grant",
         help="Grant exact model embedding authority to one caller plugin.",
@@ -855,23 +850,6 @@ def run_model_inference_authority_revoke(args: argparse.Namespace, *, command) -
         return 1
 
     print_model_inference_authority_command_result(result)
-    return 0
-
-
-def run_model_embedding_authority_inspect(args: argparse.Namespace, *, command) -> int:
-    try:
-        result = command(
-            home=args.home,
-            caller_plugin_id=args.caller_plugin_id,
-            authority_scope_digest=args.authority_scope_digest,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-    except RuntimeError:
-        print("Model embedding authority inspection unavailable.", file=sys.stderr)
-        return 1
-    print_sanitized_fields(
-        result, "app_home", "caller_plugin_id", "authority_scope_digest", "event_revision", "status"
-    )
     return 0
 
 
