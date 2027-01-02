@@ -1,0 +1,46 @@
+name: Windows native unsigned preparation
+on:
+  push:
+    branches: ['build/hotfix11-windows-04351bbf0-0102']
+permissions:
+  contents: read
+jobs:
+  compile:
+    if: github.repository_id == '1416971183' && github.event.repository.private == false && github.event.created == true && github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cpu: x86_64
+            runner: windows-2025
+          - cpu: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Fetch preparation scripts only
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: controller
+          persist-credentials: false
+          sparse-checkout: .github/unsigned
+      - name: Read the approved immutable Core revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 04351bbf0d08592c468b5e2fa28ff902cecda405
+          path: core
+          persist-credentials: false
+          sparse-checkout: tools/web_shell/windows
+      - name: Verify native sources, build twice and encrypt return
+        shell: pwsh
+        working-directory: core
+        run: |
+          & ../controller/.github/unsigned/build.ps1 -Cpu '${{ matrix.cpu }}'
+      - name: Retain encrypted package for one day
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned-${{ matrix.cpu }}
+          path: ${{ runner.temp }}/native.enc
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
