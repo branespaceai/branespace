@@ -197,7 +197,7 @@ export function BasicProfileAccess(props: {
           <For each={value()}>{(row, index) => <For each={row.authority.requiredGrants.filter(grant =>
             grant.state === "missing" && (index() === 0 || grant.kind === "conversation_history"))}>{grant =>
             <Button type="button" size="small" variant="quiet" disabled={busy()} onClick={() => void revokePrevious(index(), grant.kind)}>
-              Revoke {permissionName(row, grant.kind)} permission
+              Revoke shared access for {permissionName(row, grant.kind)}
             </Button>
           }</For>}</For>
         </ProfileDisclosure>

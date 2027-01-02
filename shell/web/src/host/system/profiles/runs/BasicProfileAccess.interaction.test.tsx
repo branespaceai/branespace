@@ -63,7 +63,7 @@ describe("Basic destination independent authority", () => {
     expect(view.revokeModelOnlyRunAuthority).not.toHaveBeenCalled();
     if (outcome === "changed") state = { ...exact, requiredGrants: exact.requiredGrants.map(item =>
       item.kind === "compaction_summary" ? { ...item, state: "active" } : item) };
-    const clear = button("Revoke summary permission");
+    const clear = button("Revoke shared access for summary");
     clear.click(); clear.click();
     await vi.waitFor(() => expect(document.body.textContent).toContain({
       confirmed: "Permission revoked for summary", changed: "Permissions changed", lost: "Revocation could not be confirmed", absent: "No prior approval was found",
@@ -101,7 +101,7 @@ describe("Basic destination independent authority", () => {
     let resume!: (value: ModelOnlyRunAuthority) => void;
     const pending = new Promise<ModelOnlyRunAuthority>(resolve => { resume = resolve; });
     if (outcome === "replaced") view.inspectModelOnlyRunAuthority.mockReturnValueOnce(pending);
-    button("Revoke conversation with selected files permission").click();
+    button("Revoke shared access for conversation with selected files").click();
     if (outcome === "replaced") {
       await vi.waitFor(() => expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(3));
       const { signal } = view.inspectModelOnlyRunAuthority.mock.calls[2]![0];
@@ -116,7 +116,7 @@ describe("Basic destination independent authority", () => {
       expect(view.revokeModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         grantKind: "conversation_history", selection: expect.objectContaining({ executionProfile: "agent.run.single_move.conversation_history.contextual.v1" }),
       }));
-      expect(button("Revoke text conversation permission").disabled).toBe(false);
+      expect(button("Revoke shared access for text conversation").disabled).toBe(false);
     }
     expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
   });
